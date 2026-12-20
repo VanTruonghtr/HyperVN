@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Lịch</string>
+    <string name="view_month">Tháng</string>
+    <string name="view_week">Tuần</string>
+    <string name="view_day">Ngày</string>
+    <string name="view_agenda">Lịch biểu</string>
+    <string name="view_year">Năm</string>
+    <string name="today">Hôm nay</string>
+    <string name="new_event">Sự kiện mới</string>
+    <string name="edit_event">Chỉnh sửa sự kiện</string>
+    <string name="delete_event">Xóa sự kiện</string>
+    <string name="event_title">Tiêu đề sự kiện</string>
+    <string name="event_location">Địa điểm</string>
+    <string name="event_all_day">Cả ngày</string>
+    <string name="event_start">Bắt đầu</string>
+    <string name="event_end">Kết thúc</string>
+    <string name="event_repeat">Lặp lại</string>
+    <string name="event_reminder">Nhắc nhở</string>
+    <string name="event_notes">Ghi chú</string>
+    <string name="event_calendar">Lịch lưu</string>
+    <string name="lunar_date">Âm lịch</string>
+    <string name="holidays">Ngày lễ</string>
+    <string name="birthdays">Sinh nhật</string>
+    <string name="anniversaries">Ngày kỷ niệm</string>
+    <string name="countdown">Đếm ngược</string>
+    <string name="no_events_today">Không có sự kiện nào hôm nay</string>
+    <string name="calendar_settings">Cài đặt Lịch</string>
+    <string name="first_day_of_week">Ngày đầu tuần</string>
+    <string name="show_lunar">Hiển thị âm lịch</string>
+    <string name="show_week_number">Hiển thị số tuần</string>
+    <string name="jump_to_date">Chuyển tới ngày</string>
+    <string name="manage_calendars">Quản lý lịch</string>
+    <string name="search_events">Tìm kiếm sự kiện</string>
+</MIUI_Theme_Values>

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Máy tính</string>
+    <string name="tab_calculator">Máy tính</string>
+    <string name="tab_converter">Chuyển đổi</string>
+    <string name="tab_finance">Tài chính</string>
+    <string name="basic_mode">Cơ bản</string>
+    <string name="scientific_mode">Khoa học</string>
+    <string name="history">Lịch sử</string>
+    <string name="clear_history">Xóa lịch sử</string>
+    <string name="no_history">Chưa có lịch sử tính toán</string>
+    <string name="copy_result">Sao chép kết quả</string>
+    <string name="converter_currency">Tiền tệ</string>
+    <string name="converter_length">Độ dài</string>
+    <string name="converter_area">Diện tích</string>
+    <string name="converter_volume">Thể tích</string>
+    <string name="converter_temperature">Nhiệt độ</string>
+    <string name="converter_speed">Tốc độ</string>
+    <string name="converter_time">Thời gian</string>
+    <string name="converter_mass">Khối lượng</string>
+    <string name="converter_data">Dữ liệu</string>
+    <string name="converter_discount">Giảm giá</string>
+    <string name="converter_tip">Tiền boa</string>
+    <string name="converter_bmi">Chỉ số BMI</string>
+    <string name="converter_age">Tuổi</string>
+    <string name="converter_date">Khoảng ngày</string>
+    <string name="loan_calculator">Tính lãi vay</string>
+    <string name="error_divide_zero">Không thể chia cho 0</string>
+    <string name="error_syntax">Biểu thức không hợp lệ</string>
+    <string name="floating_window">Cửa sổ nổi</string>
+    <string name="unit_settings">Cài đặt đơn vị</string>
+    <string name="clear_all">Xóa hết</string>
+    <string name="backspace">Xóa lùi</string>
+    <string name="result_label">Kết quả</string>
+</MIUI_Theme_Values>

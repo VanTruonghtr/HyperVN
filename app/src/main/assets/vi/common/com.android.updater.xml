@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Cập nhật hệ thống</string>
+    <string name="check_updates">Kiểm tra cập nhật</string>
+    <string name="checking_updates">Đang kiểm tra bản cập nhật...</string>
+    <string name="no_updates">Không có bản cập nhật mới</string>
+    <string name="update_available">Đã có bản cập nhật mới</string>
+    <string name="download_update">Tải bản cập nhật</string>
+    <string name="downloading_update">Đang tải xuống...</string>
+    <string name="download_paused">Đã tạm dừng tải xuống</string>
+    <string name="resume_download">Tiếp tục tải</string>
+    <string name="verifying_package">Đang xác minh gói cập nhật...</string>
+    <string name="extracting_package">Đang giải nén...</string>
+    <string name="install_now">Cài đặt ngay</string>
+    <string name="reboot_now">Khởi động lại ngay</string>
+    <string name="reboot_later">Để sau</string>
+    <string name="whats_new">Có gì mới</string>
+    <string name="current_version">Phiên bản hiện tại</string>
+    <string name="download_latest_package">Tải gói cập nhật đầy đủ mới nhất</string>
+    <string name="choose_update_package">Chọn gói cập nhật thủ công (.zip)</string>
+    <string name="updater_settings">Cài đặt cập nhật</string>
+    <string name="auto_download_wifi">Tự động tải qua Wi-Fi</string>
+    <string name="receive_updates_early">Nhận bản cập nhật sớm</string>
+    <string name="update_log">Nhật ký thay đổi</string>
+    <string name="insufficient_storage">Không đủ dung lượng trống để cập nhật</string>
+    <string name="low_battery_warning">Pin yếu, hãy sạc ít nhất 30 phần trăm trước khi cập nhật</string>
+    <string name="download_failed">Tải xuống thất bại, vui lòng thử lại</string>
+    <string name="network_unavailable">Không có kết nối mạng</string>
+</MIUI_Theme_Values>

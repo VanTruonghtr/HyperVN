@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="hypercore_engine_title">Lõi tăng tốc HyperCore</string>
+    <string name="hyperconnect_title">Kết nối liên thiết bị HyperConnect</string>
+    <string name="hyperai_settings_title">Xiaomi HyperAI</string>
+    <string name="hyperai_engine_title">Trình tăng cường AI hệ thống</string>
+    <string name="xiaomi_interconnectivity_title">Liên kết thông minh Xiaomi</string>
+    <string name="ai_dynamic_wallpaper_title">Hình nền động AI</string>
+    <string name="ai_subtitles_title">Phụ đề AI trực tiếp</string>
+    <string name="ai_writing_title">Trợ lý viết AI</string>
+    <string name="ai_search_title">Tìm kiếm thông minh AI</string>
+    <string name="ai_speech_recognition">Nhận diện giọng nói AI</string>
+    <string name="ai_image_editing">Chỉnh sửa ảnh bằng AI</string>
+    <string name="ai_art_lockscreen">Màn hình khóa nghệ thuật AI</string>
+    <string name="ai_lockscreen_captions">Chú thích màn hình khóa thông minh</string>
+    <string name="alive_design_title">Thiết kế sống động (Alive Design)</string>
+    <string name="dynamic_depth_effect">Hiệu ứng chiều sâu động</string>
+    <string name="advanced_textures_title">Hiệu ứng kết cấu mờ nâng cao</string>
+    <string name="lockscreen_customization_title">Tùy biến màn hình khóa HyperOS 2</string>
+    <string name="home_screen_plus">Màn hình chính+</string>
+    <string name="shared_clipboard_title">Bảng nhớ tạm dùng chung</string>
+    <string name="call_sync_title">Đồng bộ cuộc gọi liên thiết bị</string>
+    <string name="network_sync_title">Đồng bộ mạng tự động</string>
+    <string name="cross_device_camera">Máy ảnh liên thiết bị</string>
+    <string name="cross_device_gallery">Bộ sưu tập dùng chung</string>
+    <string name="hyperos2_storage_refresh">Tối ưu làm mới bộ nhớ HyperCore</string>
+</MIUI_Theme_Values>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="mms_app_name">Tin nhắn</string>
+    <string name="app_name">Tin nhắn</string>
+    <string name="new_message">Tin nhắn mới</string>
+    <string name="search_messages">Tìm kiếm tin nhắn</string>
+    <string name="type_message_hint">Nhập tin nhắn...</string>
+    <string name="send">Gửi</string>
+    <string name="mark_all_read">Đánh dấu đã đọc tất cả</string>
+    <string name="mark_as_read">Đánh dấu đã đọc</string>
+    <string name="mark_as_unread">Đánh dấu chưa đọc</string>
+    <string name="pin_to_top">Ghim lên đầu</string>
+    <string name="unpin">Bỏ ghim</string>
+    <string name="delete_thread">Xóa cuộc trò chuyện</string>
+    <string name="spam_and_blocked">Tin nhắn rác &amp; đã chặn</string>
+    <string name="notification_messages">Thông báo dịch vụ</string>
+    <string name="verification_code">Mã xác thực</string>
+    <string name="copy_otp">Sao chép mã</string>
+    <string name="sending">Đang gửi...</string>
+    <string name="sent">Đã gửi</string>
+    <string name="delivered">Đã nhận</string>
+    <string name="failed_to_send">Gửi thất bại</string>
+    <string name="resend">Gửi lại</string>
+    <string name="draft">Bản nháp</string>
+    <string name="attachment">Đính kèm</string>
+    <string name="message_settings">Cài đặt tin nhắn</string>
+    <string name="delivery_reports">Báo cáo đã gửi</string>
+    <string name="sms_center_number">Số trung tâm tin nhắn</string>
+    <string name="no_messages">Chưa có tin nhắn nào</string>
+    <string name="recipient_hint">Người nhận</string>
+    <string name="copy_text">Sao chép văn bản</string>
+    <string name="forward_message">Chuyển tiếp</string>
+    <string name="delete_message">Xóa tin nhắn</string>
+    <string name="message_details">Chi tiết tin nhắn</string>
+    <string name="select_sim">Chọn SIM gửi</string>
+    <string name="mms_downloading">Đang tải tin nhắn đa phương tiện...</string>
+    <string name="block_sender">Chặn người gửi</string>
+    <string name="add_contact">Thêm vào danh bạ</string>
+    <string name="archived_messages">Tin nhắn đã lưu trữ</string>
+    <string name="archive">Lưu trữ</string>
+    <string name="unarchive">Hủy lưu trữ</string>
+    <string name="quick_replies">Trả lời nhanh</string>
+</MIUI_Theme_Values>

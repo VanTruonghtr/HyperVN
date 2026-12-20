@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Thời tiết</string>
+    <string name="weather_sunny">Nắng</string>
+    <string name="weather_clear">Trời quang</string>
+    <string name="weather_cloudy">Nhiều mây</string>
+    <string name="weather_partly_cloudy">Ít mây</string>
+    <string name="weather_overcast">U ám</string>
+    <string name="weather_rain">Mưa</string>
+    <string name="weather_light_rain">Mưa nhỏ</string>
+    <string name="weather_moderate_rain">Mưa vừa</string>
+    <string name="weather_heavy_rain">Mưa lớn</string>
+    <string name="weather_shower">Mưa rào</string>
+    <string name="weather_thunderstorm">Giông bão</string>
+    <string name="weather_fog">Sương mù</string>
+    <string name="weather_haze">Mù khô</string>
+    <string name="weather_windy">Có gió</string>
+    <string name="weather_snow">Tuyết rơi</string>
+    <string name="forecast_24h">Dự báo 24 giờ tới</string>
+    <string name="forecast_5days">Dự báo 5 ngày</string>
+    <string name="forecast_15days">Dự báo 15 ngày</string>
+    <string name="air_quality">Chất lượng không khí</string>
+    <string name="aqi_good">Tốt</string>
+    <string name="aqi_moderate">Trung bình</string>
+    <string name="aqi_unhealthy">Kém</string>
+    <string name="aqi_very_unhealthy">Rất kém</string>
+    <string name="feels_like">Cảm giác như</string>
+    <string name="humidity">Độ ẩm</string>
+    <string name="uv_index">Chỉ số UV</string>
+    <string name="wind_speed">Tốc độ gió</string>
+    <string name="wind_direction">Hướng gió</string>
+    <string name="pressure">Áp suất</string>
+    <string name="visibility">Tầm nhìn</string>
+    <string name="sunrise">Mặt trời mọc</string>
+    <string name="sunset">Mặt trời lặn</string>
+    <string name="manage_cities">Quản lý thành phố</string>
+    <string name="add_city">Thêm thành phố</string>
+    <string name="current_location">Vị trí hiện tại</string>
+    <string name="search_city">Tìm kiếm thành phố</string>
+    <string name="weather_settings">Cài đặt Thời tiết</string>
+    <string name="temperature_unit">Đơn vị nhiệt độ</string>
+    <string name="wind_unit">Đơn vị gió</string>
+    <string name="auto_update">Tự động cập nhật</string>
+    <string name="updated_just_now">Vừa cập nhật</string>
+    <string name="today">Hôm nay</string>
+    <string name="tomorrow">Ngày mai</string>
+</MIUI_Theme_Values>

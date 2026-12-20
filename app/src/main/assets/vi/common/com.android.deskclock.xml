@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Đồng hồ</string>
+    <string name="alarm_list_title">Báo thức</string>
+    <string name="world_clock_title">Giờ thế giới</string>
+    <string name="stopwatch_title">Bấm giờ</string>
+    <string name="timer_title">Hẹn giờ</string>
+    <string name="add_alarm">Thêm báo thức</string>
+    <string name="edit_alarm">Chỉnh sửa báo thức</string>
+    <string name="delete_alarm">Xóa báo thức</string>
+    <string name="alarm_repeat">Lặp lại</string>
+    <string name="alarm_ringtone">Nhạc chuông báo thức</string>
+    <string name="alarm_vibrate">Rung khi báo thức</string>
+    <string name="alarm_label">Nhãn báo thức</string>
+    <string name="alarm_snooze">Báo lại</string>
+    <string name="alarm_dismiss">Tắt báo thức</string>
+    <string name="alarm_once">Một lần</string>
+    <string name="alarm_daily">Hàng ngày</string>
+    <string name="alarm_weekdays">Thứ Hai đến Thứ Sáu</string>
+    <string name="alarm_weekends">Cuối tuần</string>
+    <string name="alarm_custom">Tùy chỉnh</string>
+    <string name="alarm_delete_after_ring">Xóa sau khi đổ chuông</string>
+    <string name="add_city">Thêm thành phố</string>
+    <string name="local_time">Giờ địa phương</string>
+    <string name="stopwatch_start">Bắt đầu</string>
+    <string name="stopwatch_pause">Tạm dừng</string>
+    <string name="stopwatch_resume">Tiếp tục</string>
+    <string name="stopwatch_lap">Vòng</string>
+    <string name="stopwatch_reset">Đặt lại</string>
+    <string name="timer_start">Bắt đầu</string>
+    <string name="timer_pause">Tạm dừng</string>
+    <string name="timer_cancel">Hủy</string>
+    <string name="timer_finished">Hết giờ!</string>
+    <string name="clock_settings">Cài đặt đồng hồ</string>
+    <string name="snooze_duration">Thời lượng báo lại</string>
+    <string name="alarm_volume">Âm lượng báo thức</string>
+    <string name="increasing_volume">Tăng dần âm lượng</string>
+    <string name="auto_silence">Tự động tắt chuông sau</string>
+    <string name="volume_buttons_action">Hành động của nút âm lượng</string>
+    <string name="day_mon">T2</string>
+    <string name="day_tue">T3</string>
+    <string name="day_wed">T4</string>
+    <string name="day_thu">T5</string>
+    <string name="day_fri">T6</string>
+    <string name="day_sat">T7</string>
+    <string name="day_sun">CN</string>
+</MIUI_Theme_Values>

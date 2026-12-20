@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+keystore.properties
+keystore/
+device_backups/
+*.apk
+*.jks
+*.mp4
+hypervn-vi-pack.zip
+.idea/
+*.iml

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Ghi chú</string>
+    <string name="tab_notes">Ghi chú</string>
+    <string name="tab_tasks">Việc cần làm</string>
+    <string name="new_note">Ghi chú mới</string>
+    <string name="new_task">Việc mới</string>
+    <string name="all_notes">Tất cả ghi chú</string>
+    <string name="folders">Thư mục</string>
+    <string name="new_folder">Thư mục mới</string>
+    <string name="uncategorized">Chưa phân loại</string>
+    <string name="hidden_notes">Ghi chú ẩn</string>
+    <string name="trash_notes">Thùng rác</string>
+    <string name="note_title_hint">Tiêu đề</string>
+    <string name="note_content_hint">Bắt đầu nhập nội dung...</string>
+    <string name="pin_note">Ghim ghi chú</string>
+    <string name="unpin_note">Bỏ ghim</string>
+    <string name="hide_note">Ẩn ghi chú</string>
+    <string name="move_to_folder">Di chuyển tới thư mục</string>
+    <string name="share_as_image">Chia sẻ dạng ảnh</string>
+    <string name="share_as_text">Chia sẻ dạng văn bản</string>
+    <string name="export_note">Xuất ghi chú</string>
+    <string name="delete_note">Xóa ghi chú</string>
+    <string name="add_reminder">Đặt nhắc nhở</string>
+    <string name="checklist">Danh sách kiểm</string>
+    <string name="voice_note">Ghi âm</string>
+    <string name="insert_image">Chèn ảnh</string>
+    <string name="sketch_tool">Vẽ phác thảo</string>
+    <string name="mind_map">Sơ đồ tư duy</string>
+    <string name="quick_notes">Ghi chú nhanh</string>
+    <string name="search_notes">Tìm kiếm ghi chú</string>
+    <string name="notes_settings">Cài đặt Ghi chú</string>
+    <string name="completed_tasks">Đã hoàn thành</string>
+    <string name="no_notes">Chưa có ghi chú nào</string>
+    <string name="undo">Hoàn tác</string>
+    <string name="redo">Làm lại</string>
+</MIUI_Theme_Values>

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Bộ sưu tập</string>
+    <string name="tab_photos">Ảnh</string>
+    <string name="tab_albums">Album</string>
+    <string name="tab_recommended">Đề xuất</string>
+    <string name="all_photos">Tất cả ảnh</string>
+    <string name="camera_album">Máy ảnh</string>
+    <string name="screenshots_album">Ảnh chụp màn hình</string>
+    <string name="videos_album">Video</string>
+    <string name="favorites_album">Yêu thích</string>
+    <string name="downloads_album">Tải xuống</string>
+    <string name="trash_album">Thùng rác</string>
+    <string name="hidden_album">Album ẩn</string>
+    <string name="new_album">Album mới</string>
+    <string name="rename_album">Đổi tên album</string>
+    <string name="delete_album">Xóa album</string>
+    <string name="edit_photo">Chỉnh sửa</string>
+    <string name="share_photo">Chia sẻ</string>
+    <string name="delete_photo">Xóa</string>
+    <string name="favorite_photo">Yêu thích</string>
+    <string name="unfavorite_photo">Bỏ yêu thích</string>
+    <string name="photo_details">Chi tiết</string>
+    <string name="set_as_wallpaper">Đặt làm hình nền</string>
+    <string name="add_to_album">Thêm vào album</string>
+    <string name="move_to_album">Chuyển sang album</string>
+    <string name="copy_to_album">Sao chép sang album</string>
+    <string name="restore_photo">Khôi phục</string>
+    <string name="delete_permanently">Xóa vĩnh viễn</string>
+    <string name="empty_trash">Dọn sạch thùng rác</string>
+    <string name="filter_tool">Bộ lọc</string>
+    <string name="adjust_tool">Điều chỉnh</string>
+    <string name="crop_tool">Cắt &amp; xoay</string>
+    <string name="beautify_tool">Làm đẹp</string>
+    <string name="eraser_tool">Xóa vật thể AI</string>
+    <string name="text_tool">Văn bản</string>
+    <string name="doodle_tool">Vẽ tay</string>
+    <string name="sticker_tool">Nhãn dán</string>
+    <string name="collage_tool">Ghép ảnh</string>
+    <string name="save_as_copy">Lưu thành bản sao</string>
+    <string name="gallery_settings">Cài đặt Bộ sưu tập</string>
+    <string name="sync_automatically">Tự động đồng bộ hóa</string>
+    <string name="free_up_space">Giải phóng dung lượng</string>
+    <string name="no_photos">Không có ảnh hoặc video nào</string>
+    <string name="select_items">Chọn mục</string>
+</MIUI_Theme_Values>

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="contacts_title">Danh bạ</string>
+    <string name="app_name">Danh bạ</string>
+    <string name="dialer_title">Điện thoại</string>
+    <string name="call_log_title">Nhật ký cuộc gọi</string>
+    <string name="favorites_title">Ưa thích</string>
+    <string name="new_contact">Liên hệ mới</string>
+    <string name="edit_contact">Chỉnh sửa liên hệ</string>
+    <string name="delete_contact">Xóa liên hệ</string>
+    <string name="search_contacts">Tìm kiếm danh bạ</string>
+    <string name="missed_call">Cuộc gọi nhỡ</string>
+    <string name="incoming_call">Cuộc gọi đến</string>
+    <string name="outgoing_call">Cuộc gọi đi</string>
+    <string name="call_blocked">Đã chặn</string>
+    <string name="add_to_contacts">Thêm vào danh bạ</string>
+    <string name="block_number">Chặn số</string>
+    <string name="unblock_number">Bỏ chặn số</string>
+    <string name="send_message">Gửi tin nhắn</string>
+    <string name="copy_number">Sao chép số</string>
+    <string name="call_recording">Ghi âm cuộc gọi</string>
+    <string name="auto_record_calls">Tự động ghi âm cuộc gọi</string>
+    <string name="speed_dial">Quay số nhanh</string>
+    <string name="call_waiting">Chờ cuộc gọi</string>
+    <string name="call_forwarding">Chuyển tiếp cuộc gọi</string>
+    <string name="sim_contacts">Danh bạ trên SIM</string>
+    <string name="import_export_contacts">Nhập/Xuất danh bạ</string>
+    <string name="merge_duplicate_contacts">Gộp liên hệ trùng lặp</string>
+    <string name="contact_name_hint">Họ và tên</string>
+    <string name="contact_phone_hint">Số điện thoại</string>
+    <string name="contact_email_hint">Email</string>
+    <string name="contact_company_hint">Công ty</string>
+    <string name="contact_notes_hint">Ghi chú</string>
+    <string name="save_contact">Lưu liên hệ</string>
+    <string name="share_contact">Chia sẻ liên hệ</string>
+    <string name="no_contacts">Chưa có liên hệ nào</string>
+    <string name="no_call_logs">Chưa có lịch sử cuộc gọi</string>
+    <string name="all_calls">Tất cả cuộc gọi</string>
+    <string name="call_settings">Cài đặt cuộc gọi</string>
+    <string name="incoming_call_settings">Cài đặt cuộc gọi đến</string>
+    <string name="flash_when_ringing">Nháy đèn flash khi có cuộc gọi đến</string>
+    <string name="silence_when_flipped">Im lặng khi úp điện thoại</string>
+    <string name="proximity_sensor">Cảm biến tiệm cận</string>
+    <string name="dial_pad">Bàn phím quay số</string>
+</MIUI_Theme_Values>

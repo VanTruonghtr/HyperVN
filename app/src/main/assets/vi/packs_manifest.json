@@ -1,0 +1,191 @@
+{
+  "version": "2026.12.5",
+  "profiles": [
+    {
+      "id": "hyperos_1",
+      "label": "HyperOS 1",
+      "uiVersion": 15,
+      "adapterVersion": "3.1",
+      "description": "Gói chuỗi hệ thống chuẩn cho Xiaomi HyperOS 1 (Android 14)"
+    },
+    {
+      "id": "hyperos_2",
+      "label": "HyperOS 2",
+      "uiVersion": 16,
+      "adapterVersion": "3.2",
+      "description": "Bổ sung chuỗi HyperCore, HyperConnect, HyperAI và giao diện Cài đặt HyperOS 2 (Android 15)"
+    },
+    {
+      "id": "hyperos_3_4",
+      "label": "HyperOS 3 / 4",
+      "uiVersion": 17,
+      "adapterVersion": "3.3",
+      "description": "Tương thích sâu giao diện hệ thống, Super Island và MAML mới trên HyperOS 3–4"
+    }
+  ],
+  "modules": [
+    {
+      "packageName": "com.android.settings",
+      "resourceCode": "com.android.settings",
+      "fallbackSlot": "theme",
+      "displayName": "Cài đặt hệ thống",
+      "baseAsset": "vi/common/com.android.settings.xml",
+      "profileOverlays": {
+        "hyperos_2": "vi/hyperos_2/com.android.settings.xml",
+        "hyperos_3_4": "vi/hyperos_3_4/com.android.settings.xml"
+      }
+    },
+    {
+      "packageName": "com.android.systemui",
+      "resourceCode": "statusbar",
+      "fallbackSlot": "com.android.systemui",
+      "displayName": "Thanh trạng thái & Màn hình khóa",
+      "baseAsset": "vi/common/com.android.systemui.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "miui.systemui.plugin",
+      "resourceCode": "miui.systemui.plugin",
+      "fallbackSlot": "miui.systemui.plugin",
+      "displayName": "Trung tâm điều khiển HyperOS",
+      "baseAsset": "vi/common/miui.systemui.plugin.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.miui.home",
+      "resourceCode": "launcher",
+      "fallbackSlot": "com.miui.home",
+      "displayName": "Màn hình chính (Launcher)",
+      "baseAsset": "vi/common/com.miui.home.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.miui.securitycenter",
+      "resourceCode": "com.miui.securitycenter",
+      "fallbackSlot": "com.miui.securitycenter",
+      "displayName": "Bảo mật & Pin",
+      "baseAsset": "vi/common/com.miui.securitycenter.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "framework-res",
+      "resourceCode": "framework",
+      "fallbackSlot": "framework-res",
+      "displayName": "Khung giao diện Android",
+      "baseAsset": "vi/common/framework-res.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "framework-miui-res",
+      "resourceCode": "framework-miui-res",
+      "fallbackSlot": "framework-miui-res",
+      "displayName": "Khung giao diện HyperOS",
+      "baseAsset": "vi/common/framework-miui-res.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.contacts",
+      "resourceCode": "contact",
+      "fallbackSlot": "com.android.contacts",
+      "displayName": "Danh bạ & Điện thoại",
+      "baseAsset": "vi/common/com.android.contacts.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.incallui",
+      "resourceCode": "com.android.incallui",
+      "fallbackSlot": "com.android.incallui",
+      "displayName": "Màn hình cuộc gọi",
+      "baseAsset": "vi/common/com.android.incallui.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.mms",
+      "resourceCode": "mms",
+      "fallbackSlot": "com.android.mms",
+      "displayName": "Tin nhắn",
+      "baseAsset": "vi/common/com.android.mms.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.thememanager",
+      "resourceCode": "com.android.thememanager",
+      "fallbackSlot": "com.android.thememanager",
+      "displayName": "Chủ đề Xiaomi",
+      "baseAsset": "vi/common/com.android.thememanager.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.deskclock",
+      "resourceCode": "com.android.deskclock",
+      "fallbackSlot": "com.android.deskclock",
+      "displayName": "Đồng hồ & Báo thức",
+      "baseAsset": "vi/common/com.android.deskclock.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.miui.gallery",
+      "resourceCode": "com.miui.gallery",
+      "fallbackSlot": "com.miui.gallery",
+      "displayName": "Bộ sưu tập ảnh",
+      "baseAsset": "vi/common/com.miui.gallery.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.fileexplorer",
+      "resourceCode": "com.android.fileexplorer",
+      "fallbackSlot": "com.android.fileexplorer",
+      "displayName": "Quản lý tập tin",
+      "baseAsset": "vi/common/com.android.fileexplorer.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.miui.notes",
+      "resourceCode": "com.miui.notes",
+      "fallbackSlot": "com.miui.notes",
+      "displayName": "Ghi chú & Việc cần làm",
+      "baseAsset": "vi/common/com.miui.notes.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.miui.weather2",
+      "resourceCode": "com.miui.weather2",
+      "fallbackSlot": "com.miui.weather2",
+      "displayName": "Thời tiết",
+      "baseAsset": "vi/common/com.miui.weather2.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.miui.calculator",
+      "resourceCode": "com.miui.calculator",
+      "fallbackSlot": "com.miui.calculator",
+      "displayName": "Máy tính & Chuyển đổi",
+      "baseAsset": "vi/common/com.miui.calculator.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.calendar",
+      "resourceCode": "com.android.calendar",
+      "fallbackSlot": "com.android.calendar",
+      "displayName": "Lịch & Âm lịch",
+      "baseAsset": "vi/common/com.android.calendar.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.updater",
+      "resourceCode": "com.android.updater",
+      "fallbackSlot": "com.android.updater",
+      "displayName": "Cập nhật hệ thống",
+      "baseAsset": "vi/common/com.android.updater.xml",
+      "profileOverlays": {}
+    },
+    {
+      "packageName": "com.android.providers.downloads.ui",
+      "resourceCode": "com.android.providers.downloads.ui",
+      "fallbackSlot": "com.android.providers.downloads.ui",
+      "displayName": "Quản lý Tải xuống",
+      "baseAsset": "vi/common/com.android.providers.downloads.ui.xml",
+      "profileOverlays": {}
+    }
+  ]
+}

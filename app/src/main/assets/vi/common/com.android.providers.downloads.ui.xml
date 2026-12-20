@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Tải xuống</string>
+    <string name="downloading">Đang tải xuống</string>
+    <string name="downloaded">Đã tải xuống</string>
+    <string name="download_paused">Đã tạm dừng</string>
+    <string name="download_failed">Thất bại</string>
+    <string name="download_waiting">Đang chờ mạng</string>
+    <string name="pause_all">Tạm dừng tất cả</string>
+    <string name="resume_all">Tiếp tục tất cả</string>
+    <string name="delete_download">Xóa</string>
+    <string name="retry_download">Thử lại</string>
+    <string name="open_file">Mở tệp</string>
+    <string name="share_file">Chia sẻ</string>
+    <string name="copy_link">Sao chép liên kết</string>
+    <string name="new_download">Tải xuống mới</string>
+    <string name="no_downloads">Chưa có tệp tải xuống nào</string>
+    <string name="download_settings">Cài đặt Tải xuống</string>
+    <string name="wifi_only_download">Chỉ tải qua Wi-Fi</string>
+    <string name="max_concurrent">Số luồng tải tối đa</string>
+    <string name="download_location">Thư mục lưu tệp</string>
+    <string name="clear_completed">Xóa lịch sử đã xong</string>
+    <string name="download_complete">Tải xuống hoàn tất</string>
+    <string name="file_not_found">Không tìm thấy tệp trên bộ nhớ</string>
+</MIUI_Theme_Values>

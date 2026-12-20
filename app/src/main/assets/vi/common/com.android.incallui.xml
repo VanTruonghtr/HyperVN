@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="incall_answer">Trả lời</string>
+    <string name="incall_decline">Từ chối</string>
+    <string name="incall_end_call">Kết thúc</string>
+    <string name="incall_mute">Tắt tiếng</string>
+    <string name="incall_unmute">Bật tiếng</string>
+    <string name="incall_speaker">Loa ngoài</string>
+    <string name="incall_bluetooth">Bluetooth</string>
+    <string name="incall_earpiece">Loa trong</string>
+    <string name="incall_keypad">Bàn phím</string>
+    <string name="incall_hold">Giữ máy</string>
+    <string name="incall_resume">Tiếp tục</string>
+    <string name="incall_add_call">Thêm cuộc gọi</string>
+    <string name="incall_merge_calls">Hợp nhất</string>
+    <string name="incall_swap_calls">Chuyển đổi</string>
+    <string name="incall_record">Ghi âm</string>
+    <string name="incall_stop_record">Dừng ghi âm</string>
+    <string name="incall_notes">Ghi chú</string>
+    <string name="incall_contacts">Danh bạ</string>
+    <string name="incall_video_call">Cuộc gọi video</string>
+    <string name="incall_reply_sms">Trả lời bằng tin nhắn</string>
+    <string name="incall_remind_me">Nhắc lại sau</string>
+    <string name="incall_calling">Đang gọi...</string>
+    <string name="incall_dialing">Đang quay số...</string>
+    <string name="incall_ringing">Đang đổ chuông...</string>
+    <string name="incall_incoming">Cuộc gọi đến</string>
+    <string name="incall_on_hold">Đang giữ máy</string>
+    <string name="incall_ended">Đã kết thúc cuộc gọi</string>
+    <string name="incall_busy">Máy bận</string>
+    <string name="incall_no_answer">Không trả lời</string>
+    <string name="incall_call_failed">Cuộc gọi thất bại</string>
+    <string name="incall_conference">Cuộc gọi hội nghị</string>
+    <string name="incall_unknown_number">Số không xác định</string>
+    <string name="incall_private_number">Số riêng tư</string>
+    <string name="incall_slide_to_answer">Vuốt lên để trả lời</string>
+</MIUI_Theme_Values>

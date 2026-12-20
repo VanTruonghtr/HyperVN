@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="app_name">Quản lý tập tin</string>
+    <string name="tab_recents">Gần đây</string>
+    <string name="tab_storage">Bộ nhớ</string>
+    <string name="internal_storage">Bộ nhớ trong</string>
+    <string name="sd_card">Thẻ nhớ SD</string>
+    <string name="usb_storage">Bộ nhớ USB</string>
+    <string name="category_images">Hình ảnh</string>
+    <string name="category_videos">Video</string>
+    <string name="category_docs">Tài liệu</string>
+    <string name="category_music">Âm thanh</string>
+    <string name="category_apks">Gói APK</string>
+    <string name="category_archives">Tệp nén</string>
+    <string name="category_downloads">Tải xuống</string>
+    <string name="new_folder">Thư mục mới</string>
+    <string name="create_folder">Tạo thư mục</string>
+    <string name="copy_file">Sao chép</string>
+    <string name="move_file">Di chuyển</string>
+    <string name="paste_here">Dán vào đây</string>
+    <string name="rename_file">Đổi tên</string>
+    <string name="delete_file">Xóa</string>
+    <string name="share_file">Chia sẻ</string>
+    <string name="compress_file">Nén tệp</string>
+    <string name="extract_here">Giải nén tại đây</string>
+    <string name="extract_to">Giải nén tới...</string>
+    <string name="file_details">Chi tiết</string>
+    <string name="file_path">Đường dẫn</string>
+    <string name="file_size">Dung lượng</string>
+    <string name="file_modified">Chỉnh sửa lần cuối</string>
+    <string name="sort_by_name">Theo tên</string>
+    <string name="sort_by_size">Theo dung lượng</string>
+    <string name="sort_by_date">Theo ngày</string>
+    <string name="sort_by_type">Theo loại tệp</string>
+    <string name="show_hidden_files">Hiển thị tệp ẩn</string>
+    <string name="hide_hidden_files">Ẩn tệp ẩn</string>
+    <string name="search_files">Tìm kiếm tập tin</string>
+    <string name="empty_folder">Thư mục trống</string>
+    <string name="cleaner_shortcut">Dọn dẹp</string>
+    <string name="favorites">Yêu thích</string>
+    <string name="add_to_favorites">Thêm vào yêu thích</string>
+    <string name="file_settings">Cài đặt</string>
+    <string name="overwrite_prompt">Tệp đã tồn tại. Bạn có muốn ghi đè không?</string>
+    <string name="open_with">Mở bằng</string>
+</MIUI_Theme_Values>

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+    <string name="theme_app_name">Chủ đề</string>
+    <string name="app_name">Chủ đề</string>
+    <string name="tab_themes">Chủ đề</string>
+    <string name="tab_wallpapers">Hình nền</string>
+    <string name="tab_fonts">Phông chữ</string>
+    <string name="tab_ringtones">Nhạc chuông</string>
+    <string name="tab_icons">Biểu tượng</string>
+    <string name="tab_profile">Tôi</string>
+    <string name="tab_local_themes">Chủ đề của tôi</string>
+    <string name="my_account">Tài khoản</string>
+    <string name="apply_theme">Áp dụng</string>
+    <string name="applying_theme">Đang áp dụng chủ đề...</string>
+    <string name="applied_successfully">Đã áp dụng chủ đề thành công</string>
+    <string name="customize_theme">Tùy chỉnh chủ đề</string>
+    <string name="lock_style">Kiểu khóa</string>
+    <string name="status_bar">Thanh trạng thái</string>
+    <string name="home_screen">Màn hình chính</string>
+    <string name="boot_animation">Hoạt ảnh khởi động</string>
+    <string name="boot_audio">Âm thanh khởi động</string>
+    <string name="icons">Biểu tượng</string>
+    <string name="favorites">Yêu thích</string>
+    <string name="messaging">Tin nhắn</string>
+    <string name="dialpad">Bàn phím gọi</string>
+    <string name="settings_module">Cài đặt</string>
+    <string name="download_theme">Tải xuống</string>
+    <string name="free_label">Miễn phí</string>
+    <string name="import_mtz">Nhập từ tệp (.mtz)</string>
+    <string name="default_theme">Mặc định</string>
+    <string name="classic_theme">Cổ điển</string>
+    <string name="delete_theme">Xóa chủ đề</string>
+    <string name="theme_details">Chi tiết chủ đề</string>
+    <string name="theme_author">Tác giả</string>
+    <string name="theme_version">Phiên bản</string>
+    <string name="theme_size">Dung lượng</string>
+    <string name="theme_settings">Cài đặt Chủ đề</string>
+    <string name="auto_update_themes">Tự động cập nhật chủ đề</string>
+    <string name="backup_themes">Sao lưu chủ đề</string>
+    <string name="restore_themes">Khôi phục chủ đề</string>
+    <string name="search_themes">Tìm kiếm chủ đề</string>
+    <string name="apply_to_lockscreen">Đặt làm màn hình khóa</string>
+    <string name="apply_to_homescreen">Đặt làm màn hình chính</string>
+    <string name="apply_to_both">Đặt cả hai</string>
+</MIUI_Theme_Values>
