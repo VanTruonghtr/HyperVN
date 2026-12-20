@@ -21,8 +21,8 @@ android {
         applicationId = "com.htr.hypervn"
         minSdk = 29
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.8.1"
+        versionCode = 16
+        versionName = "2.8.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

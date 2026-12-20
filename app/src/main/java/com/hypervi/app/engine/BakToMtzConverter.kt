@@ -1,6 +1,6 @@
 package com.hypervi.app.engine
 
-import java.io.ByteArrayOutputStream
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
@@ -9,12 +9,14 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Converts Xiaomi MIUI Backup (.bak) theme archives into standard .mtz ZIP archives.
- * MIUI .bak files start with a "MIUI BACKUP" header followed by a standard POSIX ustar TAR stream.
+ * Streams from disk and supports POSIX USTAR `prefix`, GNU `@LongLink`, and PAX headers.
  */
 object BakToMtzConverter {
 
     private val MIUI_HEADER = "MIUI BACKUP".toByteArray(StandardCharsets.US_ASCII)
-    private val USTAR_MAGIC = "ustar".toByteArray(StandardCharsets.US_ASCII)
+    private const val MAX_BAK_BYTES = 250L * 1024L * 1024L
+    private const val MAX_HEADER_SCAN_BYTES = 65_536
+    private const val MAX_ENTRY_BYTES = 64L * 1024L * 1024L
 
     data class ConvertResult(
         val outputFile: File,
@@ -31,43 +33,44 @@ object BakToMtzConverter {
         return indexOf(head, MIUI_HEADER) >= 0
     }
 
-    private const val MAX_BAK_BYTES = 150L * 1024L * 1024L // 150 MB safety cap against OOM
-
     fun convert(bakFile: File, outMtz: File): ConvertResult {
         require(bakFile.isFile) { "Không tìm thấy tệp .bak nguồn" }
-        require(bakFile.length() <= MAX_BAK_BYTES) { "Tệp .bak vượt quá giới hạn an toàn 150 MB" }
-        val bytes = bakFile.readBytes()
-        val ustarMagicOffset = indexOf(bytes, USTAR_MAGIC)
-        require(ustarMagicOffset >= 257) { "Tệp không đúng định dạng MIUI Backup (.bak)" }
+        require(bakFile.length() <= MAX_BAK_BYTES) { "Tệp .bak vượt quá giới hạn an toàn 250 MB" }
 
-        var offset = ustarMagicOffset - 257
+        val probeLen = bakFile.length().coerceAtMost(MAX_HEADER_SCAN_BYTES.toLong()).toInt()
+        val headProbe = ByteArray(probeLen)
+        RandomAccessFile(bakFile, "r").use { raf ->
+            raf.readFully(headProbe)
+        }
+        val tarStart = BakArchivePatcher.locateTarStart(headProbe)
+
         val slotEntries = LinkedHashMap<String, ByteArray>()
         var title = bakFile.nameWithoutExtension
 
-        while (offset >= 0 && offset + 512 <= bytes.size) {
-            val header = bytes.copyOfRange(offset, offset + 512)
-            if (header.all { it == 0.toByte() }) break
+        BufferedInputStream(bakFile.inputStream(), 64 * 1024).use { input ->
+            var skip = tarStart.toLong()
+            while (skip > 0L) {
+                val s = input.skip(skip)
+                if (s > 0L) skip -= s else if (input.read() < 0) break else skip--
+            }
 
-            val rawName = readCString(header, 0, 100)
-            val prefix = readCString(header, 345, 155)
-            val fullName = if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
-            val size = parseOctal(header, 124, 12)
-            if (size < 0L || size > (bytes.size - offset - 512).toLong()) break
+            while (true) {
+                val meta = BakArchivePatcher.readNextTarEntryMeta(input) ?: break
+                val normalized = BakArchivePatcher.normalizeTarPath(meta.fullName)
+                val isRegular = BakArchivePatcher.isRegularFile(meta.typeFlag) && !normalized.contains("..")
 
-            val dataStart = offset + 512
-            val dataEnd = (dataStart.toLong() + size).toInt().coerceAtMost(bytes.size)
-
-            if (size > 0 && !fullName.contains("..")) {
-                val payload = bytes.copyOfRange(dataStart, dataEnd)
-                val normalized = fullName.replace('\\', '/')
-                val contentIdx = normalized.indexOf(".data/content/")
-                if (contentIdx >= 0 && normalized.endsWith(".mrc")) {
+                val contentIdx = if (isRegular) normalized.indexOf(".data/content/") else -1
+                if (contentIdx >= 0 && normalized.endsWith(".mrc", ignoreCase = true) && meta.size in 1L..MAX_ENTRY_BYTES) {
+                    val payload = BakArchivePatcher.readExactBytes(input, meta.size.toInt()) ?: break
+                    if (!BakArchivePatcher.skipPadding(input, meta.size)) break
                     val rest = normalized.substring(contentIdx + ".data/content/".length)
                     val slot = rest.substringBefore('/')
                     if (slot.isNotBlank() && slot != "theme") {
                         slotEntries[slot] = payload
                     }
-                } else if (normalized.contains(".data/meta/theme/") && normalized.endsWith(".mrm")) {
+                } else if (isRegular && normalized.contains(".data/meta/theme/") && normalized.endsWith(".mrm", ignoreCase = true) && meta.size in 1L..(512L * 1024L)) {
+                    val payload = BakArchivePatcher.readExactBytes(input, meta.size.toInt()) ?: break
+                    if (!BakArchivePatcher.skipPadding(input, meta.size)) break
                     val parsed = MrmFileParser.parse(
                         jsonText = payload.toString(StandardCharsets.UTF_8),
                         mrmPath = normalized,
@@ -75,13 +78,10 @@ object BakToMtzConverter {
                         fileSizeResolver = { 0L }
                     )
                     if (parsed != null) title = parsed.title
+                } else {
+                    if (!BakArchivePatcher.skipEntryDataAndPadding(input, meta.size)) break
                 }
             }
-
-            val paddedSize = ((size + 511L) / 512L) * 512L
-            val nextOffset = dataStart.toLong() + paddedSize
-            if (nextOffset <= offset.toLong() || nextOffset > bytes.size.toLong()) break
-            offset = nextOffset.toInt()
         }
 
         require(slotEntries.isNotEmpty()) {
@@ -124,22 +124,6 @@ object BakToMtzConverter {
                 <miuiAdapterVersion>3.3</miuiAdapterVersion>
             </theme>
         """.trimIndent() + "\n"
-    }
-
-    private fun readCString(buf: ByteArray, start: Int, len: Int): String {
-        val end = (start + len).coerceAtMost(buf.size)
-        val out = ByteArrayOutputStream()
-        for (i in start until end) {
-            if (buf[i] == 0.toByte()) break
-            out.write(buf[i].toInt())
-        }
-        return out.toString(StandardCharsets.UTF_8.name()).trim()
-    }
-
-    private fun parseOctal(buf: ByteArray, start: Int, len: Int): Long {
-        val s = readCString(buf, start, len).trim()
-        if (s.isEmpty()) return 0L
-        return s.toLongOrNull(8) ?: 0L
     }
 
     private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {

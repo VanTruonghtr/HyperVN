@@ -562,6 +562,85 @@ class EmbeddedAdbManager private constructor(
         return out.trim().toLongOrNull() ?: 0L
     }
 
+    suspend fun fileSizeAndSha1(path: String): Pair<Long, String>? {
+        val q = shellQuote(path)
+        val (code, out) = execShell(
+            "sz=\$(stat -c %s $q 2>/dev/null || wc -c < $q); " +
+                "h=\$(sha1sum $q 2>/dev/null | cut -d' ' -f1); " +
+                "printf '%s|%s\\n' \"\$sz\" \"\$h\"",
+            timeoutMs = 20_000L
+        )
+        if (code != 0) return null
+        val line = out.lineSequence().map { it.trim() }.lastOrNull { it.contains('|') } ?: return null
+        val pipe = line.lastIndexOf('|')
+        val size = line.substring(0, pipe).trim().toLongOrNull() ?: return null
+        val sha1 = line.substring(pipe + 1).trim().lowercase()
+        if (size < 0L || sha1.length != 40 || !sha1.all { it in '0'..'9' || it in 'a'..'f' }) return null
+        return size to sha1
+    }
+
+    suspend fun pullFileToLocal(srcPath: String, destFile: File): Boolean = withContext(Dispatchers.IO) {
+        val extDir = appContext.getExternalFilesDir(null) ?: return@withContext false
+        val staged = File(extDir, "adb_pull_${System.nanoTime()}.tmp")
+        try {
+            val (code, _) = execShell(
+                "cp -f ${shellQuote(srcPath)} ${shellQuote(staged.absolutePath)} " +
+                    "&& { chmod 664 ${shellQuote(staged.absolutePath)} 2>/dev/null || true; }",
+                timeoutMs = 60_000L
+            )
+            if (code != 0 || !staged.isFile) return@withContext false
+            destFile.parentFile?.mkdirs()
+            if (destFile.exists()) destFile.delete()
+            if (staged.parentFile == destFile.parentFile && staged.renameTo(destFile)) {
+                return@withContext true
+            }
+            staged.inputStream().use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { if (staged.exists()) staged.delete() }
+        }
+    }
+
+    suspend fun pushLocalFileAtomic(srcFile: File, destPath: String): Boolean = withContext(Dispatchers.IO) {
+        if (!srcFile.isFile) return@withContext false
+        val parent = File(destPath).parent ?: return@withContext false
+        val tmpBin = "$destPath.hypervi-tmp"
+        val extDir = appContext.getExternalFilesDir(null) ?: return@withContext false
+        val srcCanonical = runCatching { srcFile.canonicalPath }.getOrDefault(srcFile.absolutePath)
+        val extCanonical = runCatching { extDir.canonicalPath }.getOrDefault(extDir.absolutePath)
+        val needsStage = !srcCanonical.startsWith(extCanonical)
+        val staged = if (needsStage) File(extDir, "adb_push_${System.nanoTime()}.tmp") else srcFile
+        try {
+            if (needsStage) {
+                srcFile.inputStream().use { input ->
+                    staged.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
+            }
+            staged.setReadable(true, false)
+            val cmd = "mkdir -p ${shellQuote(parent)} " +
+                "&& { chmod 775 ${shellQuote(parent)} 2>/dev/null || true; } " +
+                "&& cp -f ${shellQuote(staged.absolutePath)} ${shellQuote(tmpBin)} " +
+                "&& { chmod 664 ${shellQuote(tmpBin)} 2>/dev/null || true; } " +
+                "&& mv -f ${shellQuote(tmpBin)} ${shellQuote(destPath)}"
+            val (code, _) = execShell(cmd, timeoutMs = 60_000L)
+            code == 0
+        } catch (_: Throwable) {
+            false
+        } finally {
+            if (needsStage) {
+                runCatching { staged.delete() }
+            }
+        }
+    }
+
     suspend fun readFile(path: String): ByteArray? {
         val (code, out) = execShell("base64 ${shellQuote(path)}", timeoutMs = 45_000L)
         if (code != 0) return null

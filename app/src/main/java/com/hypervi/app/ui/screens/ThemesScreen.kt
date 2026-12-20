@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hypervi.app.HyperViUiState
+import com.hypervi.app.data.XiaomiThemeRepository
 import com.hypervi.app.engine.StockVietsubThemeBuilder
 import com.hypervi.app.model.PatchReport
 import com.hypervi.app.model.QuickSetupProgress
@@ -88,12 +89,15 @@ fun ThemesScreen(
     onOpenDeveloperSettings: () -> Unit = {},
     onRequestShizuku: () -> Unit,
     onRunOneTapSetup: () -> Unit,
+    onTranslateActiveTheme: () -> Unit = {},
     onInjectTheme: (ThemeRecord) -> Unit,
     onCloneTheme: (ThemeRecord) -> Unit = {},
     onOpenThemeStore: (ThemeRecord) -> Unit,
     onInstallStockTheme: (Boolean) -> Unit = {},
     onOpenStockThemeStore: () -> Unit = {},
     onExportStockMtz: () -> Unit = {},
+    onPatchLatestBak: () -> Unit = {},
+    onOpenMiuiBackup: () -> Unit = {},
     onPickBakToConvert: () -> Unit,
     onPickMtzToTranslate: () -> Unit = {},
     onTranslateAllChineseThemes: () -> Unit = {},
@@ -107,6 +111,7 @@ fun ThemesScreen(
 ) {
     var showAdvancedOptions by rememberSaveable { mutableStateOf(false) }
     val stockInstalled = state.themes.any { it.localId == StockVietsubThemeBuilder.STOCK_LOCAL_ID }
+    val activeTheme = XiaomiThemeRepository.findActiveTheme(state.themes)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -170,13 +175,33 @@ fun ThemesScreen(
                 stockInstalled = stockInstalled,
                 isInstallingStock = state.isInstallingStockTheme,
                 isExportingMtz = state.isExportingStockMtz,
+                isPatchingBak = state.isPatchingBak,
                 onRunOneTap = {
                     if (state.hasPrivilegedChannel) onRunOneTapSetup() else onOpenAdbPairing()
                 },
                 onInstallStock = { onInstallStockTheme(true) },
                 onOpenStockStore = onOpenStockThemeStore,
-                onExportMtz = onExportStockMtz
+                onExportMtz = onExportStockMtz,
+                onPatchLatestBak = onPatchLatestBak,
+                onOpenMiuiBackup = onOpenMiuiBackup
             )
+        }
+
+        if (activeTheme != null) {
+            item(key = "active_theme_quick_translate") {
+                ActiveThemeQuickTranslateCard(
+                    theme = activeTheme,
+                    isPatching = state.isPatchingThemeId == activeTheme.localId,
+                    busy = state.quickSetup.isRunning ||
+                        state.isPatchingThemeId != null ||
+                        state.isCloningThemeId != null ||
+                        state.isInstallingStockTheme ||
+                        state.isExportingStockMtz ||
+                        state.isPatchingBak ||
+                        state.enabledModules.isEmpty(),
+                    onTranslate = onTranslateActiveTheme
+                )
+            }
         }
 
         item(key = "last_patch_report") {
@@ -353,13 +378,16 @@ private fun OneTapFullVietsubPanel(
     stockInstalled: Boolean,
     isInstallingStock: Boolean,
     isExportingMtz: Boolean,
+    isPatchingBak: Boolean = false,
     onRunOneTap: () -> Unit,
     onInstallStock: () -> Unit,
     onOpenStockStore: () -> Unit = {},
-    onExportMtz: () -> Unit
+    onExportMtz: () -> Unit,
+    onPatchLatestBak: () -> Unit = {},
+    onOpenMiuiBackup: () -> Unit = {}
 ) {
     val liquid = LocalLiquidPalette.current
-    val busy = progress.isRunning || isInstallingStock || isExportingMtz
+    val busy = progress.isRunning || isInstallingStock || isExportingMtz || isPatchingBak
     val rawTarget = (progress.currentStep.toFloat() / progress.totalSteps.coerceAtLeast(1)).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = if (progress.isRunning) rawTarget else 0f,
@@ -404,7 +432,7 @@ private fun OneTapFullVietsubPanel(
                     )
                     Text(
                         text = progress.completedSummary
-                            ?: "Tự chuyển Tiếng Việt, cài & sao lưu Chủ đề Việt hóa Gốc ($moduleCount app · $totalStringCount chuỗi, trọng tâm Cài đặt), tự dịch luôn mọi chủ đề tiếng Trung trên máy, bật Google, sửa thông báo & khóa chống đặt lại. Tắt app vẫn giữ nguyên Tiếng Việt.",
+                            ?: "Tự chuyển Tiếng Việt, cài & sao lưu Chủ đề Việt hóa Gốc ($moduleCount app · $totalStringCount chuỗi, trọng tâm Cài đặt), giữ nguyên chữ ký DRM chủ đề Kho, bật Google & sửa thông báo. Tắt app vẫn giữ nguyên Tiếng Việt.",
                         style = MaterialTheme.typography.bodySmall,
                         color = if ((progress.completedSummary != null || stockInstalled) && !busy) {
                             liquid.successOnSurfaceMuted
@@ -485,7 +513,7 @@ private fun OneTapFullVietsubPanel(
                     verticalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceXs)
                 ) {
                     Text(
-                        text = "Bước cuối: mở Chủ đề Xiaomi → chọn 'HyperVN — Việt hóa Gốc HyperOS' → nhấn Áp dụng (xong có thể tắt app).",
+                        text = "Nếu Chủ đề Gốc chưa hiện trong My Themes, bấm Nhập (Import) → chọn Download/HyperVN_Vietsub/HyperVN_Stock_Vietsub.mtz. Nếu bị chặn 'server is down', dùng cách Vá sao lưu .bak bên dưới.",
                         style = MaterialTheme.typography.bodySmall,
                         color = liquid.successOnSurfaceMuted
                     )
@@ -496,7 +524,7 @@ private fun OneTapFullVietsubPanel(
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(HyperViTokens.IconSizeSmall))
                         Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
-                        Text("Mở trang Áp dụng ngay", style = MaterialTheme.typography.labelLarge)
+                        Text("Mở Chủ đề của tôi", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -562,6 +590,125 @@ private fun OneTapFullVietsubPanel(
                         Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
                         Text("Xuất .mtz", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
+                }
+            }
+
+            HorizontalDivider(color = liquid.dividerColor)
+
+            Text(
+                text = "Vượt lỗi 'server is down' (HyperOS CN): Tạo sao lưu cục bộ mỗi ứng dụng Chủ đề (Themes) → bấm Vá .bak → Khôi phục lại.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (stackActions) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+                ) {
+                    LiquidGlassButton(
+                        onClick = onOpenMiuiBackup,
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Mở Sao lưu", style = MaterialTheme.typography.labelLarge)
+                    }
+                    LiquidGlassButton(
+                        onClick = onPatchLatestBak,
+                        enabled = !busy && moduleCount > 0,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isPatchingBak) {
+                            CircularProgressIndicator(modifier = Modifier.size(HyperViTokens.IconSizeSmall), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
+                            Text("Đang vá .bak...", style = MaterialTheme.typography.labelLarge)
+                        } else {
+                            Text("Vá .bak mới nhất", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+                ) {
+                    LiquidGlassButton(
+                        onClick = onOpenMiuiBackup,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Mở Sao lưu", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                    LiquidGlassButton(
+                        onClick = onPatchLatestBak,
+                        enabled = !busy && moduleCount > 0,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isPatchingBak) {
+                            CircularProgressIndicator(modifier = Modifier.size(HyperViTokens.IconSizeSmall), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
+                            Text("Đang vá .bak...", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        } else {
+                            Text("Vá .bak mới nhất", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveThemeQuickTranslateCard(
+    theme: ThemeRecord,
+    isPatching: Boolean,
+    busy: Boolean,
+    onTranslate: () -> Unit
+) {
+    LiquidGlassCard {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Translate,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(HyperViTokens.IconSize)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Chủ đề đang áp dụng",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${theme.title} · ${theme.modules.size} thành phần",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            LiquidGlassButton(
+                onClick = onTranslate,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isPatching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(HyperViTokens.IconSizeSmall),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
+                    Text("Đang dịch chủ đề...", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                } else {
+                    Text("Dịch chủ đề đang dùng", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
             }
         }

@@ -95,6 +95,7 @@ data class HyperViUiState(
     val batchTranslateStatus: String? = null,
     val isInstallingStockTheme: Boolean = false,
     val isExportingStockMtz: Boolean = false,
+    val isPatchingBak: Boolean = false,
     val lastPatchReport: PatchReport? = null,
     val backups: List<BackupRecord> = emptyList(),
     val antiReset: AntiResetState = AntiResetState(),
@@ -455,32 +456,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
-            // Step 3/6: Auto-translate any Chinese themes already downloaded on the phone
+            // Step 3/6: Preserve downloaded Store themes' DRM hashes (modifying them in-place triggers "server is down" on HyperOS CN)
             _uiState.update {
                 it.copy(
                     quickSetup = it.quickSetup.copy(
                         currentStep = 3,
-                        stepLabel = "3/6 · Dịch tự động các chủ đề tiếng Trung trên máy"
+                        stepLabel = "3/6 · Giữ nguyên chữ ký DRM chủ đề tải từ Kho (tránh lỗi server is down)"
                     )
                 )
-            }
-            val zhThemes = _uiState.value.themes.filter {
-                it.hasChineseText && !it.localId.startsWith("hypervn_")
-            }
-            if (zhThemes.isNotEmpty()) {
-                var zhOk = 0
-                for (t in zhThemes) {
-                    val r = themeRepo.injectLocalization(
-                        theme = t,
-                        selectedModules = modules,
-                        includeDarkMode = _uiState.value.includeDarkModeXml,
-                        createMissingModules = false,
-                        translateMamlAndMetadata = true,
-                        useOnlineTranslate = _uiState.value.useOnlineTranslate
-                    )
-                    if (r.isSuccess) zhOk++
-                }
-                if (zhOk > 0) summaryParts.add("dịch $zhOk chủ đề TQ")
             }
 
             // Step 4/6: Enable Google Basic Services + Fix notifications for messaging apps & FCM
@@ -509,20 +492,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 summaryParts.add("thông báo ${fixedNew.size} app")
             }
 
-            // Step 5/6: Lock Theme Store background so closing HyperVN never loses Vietnamese UI
+            // Step 5/6: Ensure Theme Store is unrestricted BEFORE opening it to apply (restricting first causes "can't load rsc" on HyperOS)
             _uiState.update {
                 it.copy(
                     quickSetup = it.quickSetup.copy(
                         currentStep = 5,
-                        stepLabel = "5/6 · Khóa nền chống đặt lại chủ đề khi tắt app"
+                        stepLabel = "5/6 · Chuẩn bị Kho Chủ đề sẵn sàng tải chủ đề mới"
                     )
                 )
             }
-            val lockReport = antiResetController.setThemeManagerRestricted(true)
-            if (lockReport.success) {
-                summaryParts.add("chống đặt lại")
-                _uiState.update {
-                    it.copy(antiReset = it.antiReset.copy(themeStoreRestricted = true, lastCommandSummary = lockReport.summary))
+            if (_uiState.value.antiReset.themeStoreRestricted) {
+                val unlockReport = antiResetController.setThemeManagerRestricted(false)
+                if (unlockReport.success) {
+                    _uiState.update {
+                        it.copy(antiReset = it.antiReset.copy(themeStoreRestricted = false, lastCommandSummary = unlockReport.summary))
+                    }
                 }
             }
 
@@ -1091,7 +1075,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val bloatDeep = s.bloatwareItems.count { it.installed && it.detectedByDeepScan }
         sb.appendLine("Bloatware: $bloatInstalled installed ($bloatRunning running, $bloatDeep deep-scan) / ${s.bloatwareItems.size} catalog")
         sb.appendLine("Profile: ${s.selectedProfileId} (${s.enabledModules.size} modules, ${s.enabledModules.sumOf { it.stringCount }} strings)")
-        sb.appendLine("Themes: ${s.themes.size} | Backups: ${s.backups.size} | Locale: ${s.currentSystemLocale ?: "unknown"}")
+        sb.appendLine("Themes: ${s.themes.size} | Active: ${s.themes.firstOrNull { it.isActiveTheme }?.title ?: s.deviceInfo.activeThemeId ?: "none"} | Backups: ${s.backups.size} | Locale: ${s.currentSystemLocale ?: "unknown"}")
         sb.appendLine("FCM Doze=${s.deviceDiagnostic.fcmDozeWhitelisted} | MILLET=${s.deviceDiagnostic.fcmMilletWhitelisted} | Battery=${s.deviceDiagnostic.batteryLevel ?: "?"}%")
         sb.appendLine()
         sb.appendLine("--- Recent Logs (${s.logs.size}) ---")
@@ -1117,6 +1101,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val msg = err.message ?: "Không thể chuyển đổi tệp .bak"
                 appendLog("Chuyển .bak → .mtz", msg, severity = LogSeverity.ERROR)
                 emitMessage(msg, isError = true)
+            }
+        }
+    }
+
+    fun translateActiveTheme() {
+        val currentState = _uiState.value
+        if (!currentState.hasPrivilegedChannel && currentState.shizukuStatus != ShizukuStatus.LOCAL_FALLBACK) {
+            emitMessage("Hãy kết nối máy (nhập 6 số) trước để dịch chủ đề đang áp dụng.", severity = ToastSeverity.INFO)
+            viewModelScope.launch { _events.send(UiEvent.OpenAdbPairing) }
+            return
+        }
+        val activeTheme = XiaomiThemeRepository.findActiveTheme(currentState.themes)
+        if (activeTheme == null) {
+            emitMessage(
+                "Chưa nhận diện được chủ đề đang áp dụng. Hãy bấm Quét lại hoặc chọn chủ đề trong danh sách bên dưới.",
+                severity = ToastSeverity.INFO
+            )
+            return
+        }
+        val selectedModules = currentState.enabledModules
+        if (selectedModules.isEmpty()) {
+            emitMessage("Cần bật ít nhất một module trong tab Gói ngôn ngữ.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPatchingThemeId = activeTheme.localId) }
+
+            var localeApplied = false
+            if (currentState.autoApplyVietnameseLocale && currentState.hasPrivilegedChannel) {
+                val (ok, msg) = themeRepo.setSystemLocaleVi()
+                localeApplied = ok
+                appendLog(
+                    category = "Ngôn ngữ hệ thống",
+                    message = msg,
+                    command = "settings put system system_locales vi-VN,en-US",
+                    severity = if (ok) LogSeverity.SUCCESS else LogSeverity.WARNING
+                )
+            }
+
+            val result = themeRepo.injectLocalization(
+                theme = activeTheme,
+                selectedModules = selectedModules,
+                includeDarkMode = currentState.includeDarkModeXml,
+                createMissingModules = currentState.createMissingModuleMrcs,
+                translateMamlAndMetadata = true,
+                useOnlineTranslate = currentState.useOnlineTranslate
+            )
+            result.onSuccess { rawReport ->
+                val unlocked = if (currentState.hasPrivilegedChannel && currentState.antiReset.themeStoreRestricted) {
+                    antiResetController.setThemeManagerRestricted(false).success
+                } else false
+                val report = rawReport.copy(localeApplied = localeApplied)
+                val (_, updatedThemes) = themeRepo.scanThemes(
+                    activeThemeId = currentState.deviceInfo.activeThemeId,
+                    deviceInfo = currentState.deviceInfo
+                )
+                val updatedBackups = themeRepo.listBackups()
+                val newLocale = if (currentState.hasPrivilegedChannel) themeRepo.getSystemLocales() else currentState.currentSystemLocale
+                _uiState.update { state ->
+                    state.copy(
+                        isPatchingThemeId = null,
+                        themes = updatedThemes,
+                        backups = updatedBackups,
+                        lastPatchReport = report,
+                        currentSystemLocale = newLocale,
+                        savedPreviousLocale = themeRepo.getSavedPreviousLocale(),
+                        antiReset = if (unlocked) state.antiReset.copy(themeStoreRestricted = false) else state.antiReset
+                    )
+                }
+                val mamlNote = if (report.mamlStringsTranslated > 0) ", ${report.mamlStringsTranslated} chuỗi MAML" else ""
+                val msg = "Đã Việt hóa chủ đề đang dùng '${report.themeTitle}' (+${report.totalStringsInjected} chuỗi$mamlNote). Mở Chủ đề để áp dụng lại."
+                appendLog(
+                    category = "Dịch chủ đề đang dùng",
+                    message = msg,
+                    command = "patch active ${activeTheme.localId} (${report.patchedModules} module)",
+                    severity = LogSeverity.SUCCESS
+                )
+                emitMessage(msg)
+            }.onFailure { err ->
+                _uiState.update { it.copy(isPatchingThemeId = null) }
+                appendLog("Dịch chủ đề đang dùng", err.message ?: "Lỗi dịch chủ đề đang áp dụng", severity = LogSeverity.ERROR)
+                emitMessage(err.message ?: "Không thể dịch chủ đề đang áp dụng", isError = true)
             }
         }
     }
@@ -1230,8 +1296,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 includeDarkMode = currentState.includeDarkModeXml
             )
             res.onSuccess { out ->
-                val lockOk = if (currentState.hasPrivilegedChannel) {
-                    antiResetController.setThemeManagerRestricted(true).success
+                // Keep Theme Manager unrestricted while opening it so HyperOS loads the new theme without "can't load rsc"
+                val unlocked = if (currentState.hasPrivilegedChannel && currentState.antiReset.themeStoreRestricted) {
+                    antiResetController.setThemeManagerRestricted(false).success
                 } else false
                 val (_, updatedThemes) = themeRepo.scanThemes(
                     activeThemeId = currentState.deviceInfo.activeThemeId,
@@ -1246,7 +1313,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         backups = updatedBackups,
                         currentSystemLocale = newLocale,
                         savedPreviousLocale = themeRepo.getSavedPreviousLocale(),
-                        antiReset = if (lockOk) s.antiReset.copy(themeStoreRestricted = true) else s.antiReset,
+                        antiReset = if (unlocked) s.antiReset.copy(themeStoreRestricted = false) else s.antiReset,
                         romTweaks = if (perAppCount > 0) s.romTweaks.copy(perAppLocaleCount = perAppCount) else s.romTweaks,
                         lastPatchReport = PatchReport(
                             themeId = out.localId,
@@ -1302,8 +1369,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 useOnlineTranslate = currentState.useOnlineTranslate
             )
             res.onSuccess { rep ->
-                val lockOk = if (currentState.hasPrivilegedChannel) {
-                    antiResetController.setThemeManagerRestricted(true).success
+                val unlocked = if (currentState.hasPrivilegedChannel && currentState.antiReset.themeStoreRestricted) {
+                    antiResetController.setThemeManagerRestricted(false).success
                 } else false
                 val (_, updatedThemes) = themeRepo.scanThemes(
                     activeThemeId = currentState.deviceInfo.activeThemeId,
@@ -1315,7 +1382,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isCloningThemeId = null,
                         themes = updatedThemes,
                         backups = updatedBackups,
-                        antiReset = if (lockOk) s.antiReset.copy(themeStoreRestricted = true) else s.antiReset,
+                        antiReset = if (unlocked) s.antiReset.copy(themeStoreRestricted = false) else s.antiReset,
                         lastPatchReport = rep
                     )
                 }
@@ -1354,6 +1421,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 val msg = err.message ?: "Không thể xuất tệp .mtz"
                 appendLog("Xuất .mtz gốc", msg, severity = LogSeverity.ERROR)
+                emitMessage(msg, isError = true)
+            }
+        }
+    }
+
+    fun openMiuiBackupApp() { if (!themeRepo.openMiuiBackupAndRestore()) { emitMessage("Hãy mở Cài đặt → Giới thiệu điện thoại → Sao lưu & khôi phục → Thiết bị di động.", severity = ToastSeverity.INFO) } }
+
+    fun patchLatestThemeBackupBak() {
+        val currentState = _uiState.value
+        val modules = currentState.enabledModules
+        if (modules.isEmpty()) {
+            emitMessage("Cần bật ít nhất một module trong tab Gói.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPatchingBak = true) }
+            val res = themeRepo.patchLatestThemeBackupBak(
+                selectedModules = modules,
+                includeDarkMode = currentState.includeDarkModeXml,
+                translateMaml = currentState.translateMamlAndMetadata
+            )
+            _uiState.update { it.copy(isPatchingBak = false) }
+            res.onSuccess { rep ->
+                val injectedNote = if (rep.injectedMrcEntries > 0) ", bổ sung ${rep.injectedMrcEntries} module mới" else ""
+                val mamlNote = if (rep.mamlStringsTranslated > 0) ", dịch ${rep.mamlStringsTranslated} chuỗi MAML" else ""
+                val descriptNote = if (rep.descriptXmlUpdated) ", đã cập nhật descript.xml" else ""
+                val msg = "Đã vá ${rep.patchedMrcEntries} module trong file .bak (+${rep.systemStringsInjected} chuỗi$injectedNote$mamlNote$descriptNote). Mở Sao lưu & Khôi phục → Khôi phục bản vừa tạo."
+                appendLog("Vá sao lưu .bak", msg, command = rep.bakPath, severity = LogSeverity.SUCCESS)
+                emitMessage(msg)
+                themeRepo.openMiuiBackupAndRestore()
+            }.onFailure { err ->
+                val msg = err.message ?: "Không thể vá tệp sao lưu .bak"
+                appendLog("Vá sao lưu .bak", msg, severity = LogSeverity.ERROR)
                 emitMessage(msg, isError = true)
             }
         }
@@ -1862,7 +1962,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appendLog(
                 category = "Chủ đề Xiaomi",
                 message = "Đã mở chi tiết chủ đề ${theme.title} để áp dụng lại",
-                command = "am start ViewLocalResource://view.local.resource#${theme.localId}",
+                command = "am start com.android.thememanager/.activity.ThemeTabActivity (enter_local_theme=true)",
                 severity = LogSeverity.INFO
             )
         } else {

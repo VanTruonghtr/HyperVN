@@ -36,14 +36,18 @@ class StockVietsubThemeBuilderTest {
         )
 
         assertEquals(20, bundle.moduleCount)
+        assertEquals(20, bundle.subModules.size)
         assertTrue("Expected >= 1000 strings, got ${bundle.totalStrings}", bundle.totalStrings >= 1000)
         assertTrue(bundle.mrcModulesByCode.containsKey("com.android.settings"))
-        assertTrue(bundle.mrcModulesByCode.containsKey("theme"))
+        assertFalse("Parent theme must not self-reference resourceCode=theme", bundle.mrcModulesByCode.containsKey("theme"))
         assertTrue(bundle.mrcModulesByCode.containsKey("miui.systemui.plugin"))
         assertTrue(bundle.mrcModulesByCode.containsKey("statusbar"))
         assertFalse(bundle.mrcModulesByCode.containsKey("icons"))
         assertFalse(bundle.mrcModulesByCode.containsKey("wallpaper"))
         assertFalse(bundle.mrcModulesByCode.containsKey("lockstyle"))
+
+        val rawMrmJson = org.json.JSONObject(bundle.mrmJsonBytes.toString(StandardCharsets.UTF_8))
+        assertTrue("Local theme must have onlineId=null to prevent online lookup can't load rsc", rawMrmJson.isNull("onlineId"))
 
         val parsed = MrmFileParser.parse(
             jsonText = bundle.mrmJsonBytes.toString(StandardCharsets.UTF_8),
@@ -53,7 +57,7 @@ class StockVietsubThemeBuilderTest {
         )
         assertNotNull(parsed)
         assertEquals(StockVietsubThemeBuilder.STOCK_TITLE_VI, parsed!!.title)
-        assertTrue("Parsed subResources should include 20 modules + theme slot", parsed.modules.size >= 21)
+        assertEquals("Parsed subResources should match the 20 system modules", 20, parsed.modules.size)
 
         val settingsMrc = bundle.mrcModulesByCode["com.android.settings"]!!
         val lightXml = MrcArchivePatcher.readEntryText(settingsMrc, "theme_values.xml")!!
@@ -126,14 +130,26 @@ class StockVietsubThemeBuilderTest {
         assertNotNull("Persistent .mtz backup should be exported automatically", install.backupMtzFile)
         assertTrue(install.backupMtzFile!!.isFile)
 
+        val settingsSubId = StockVietsubThemeBuilder.deterministicSubLocalId(
+            StockVietsubThemeBuilder.STOCK_LOCAL_ID,
+            "com.android.settings"
+        )
+        val dataRoot = File(install.mrmPath).parentFile!!.parentFile!!.parentFile!!
+        val settingsSubMrm = File(dataRoot, "meta/com.android.settings/$settingsSubId.mrm")
+        val settingsSubMrc = File(dataRoot, "content/com.android.settings/$settingsSubId.mrc")
+        assertTrue("Sub-resource meta .mrm must exist for HyperOS Theme Manager", settingsSubMrm.isFile)
+        assertTrue("Sub-resource content .mrc must exist", settingsSubMrc.isFile)
+
         val (_, scanned) = repo.scanThemes()
         val found = scanned.firstOrNull { it.localId == StockVietsubThemeBuilder.STOCK_LOCAL_ID }
         assertNotNull("Stock Vietsub theme should appear after scanThemes()", found)
-        assertTrue(found!!.modules.size >= 21)
+        assertEquals(20, found!!.modules.size)
 
         val backup = repo.listBackups().first { it.themeId == StockVietsubThemeBuilder.STOCK_LOCAL_ID }
         repo.restoreBackup(backup).getOrThrow()
         assertFalse("Stock .mrm should be removed cleanly on rollback", File(install.mrmPath).isFile)
+        assertFalse("Sub-resource meta .mrm should be removed cleanly on rollback", settingsSubMrm.isFile)
+        assertFalse("Sub-resource content .mrc should be removed cleanly on rollback", settingsSubMrc.isFile)
         assertTrue(
             "Stale backup manifest dir for created-only Stock theme should be deleted",
             repo.listBackups().none { it.themeId == StockVietsubThemeBuilder.STOCK_LOCAL_ID }
@@ -174,7 +190,17 @@ class StockVietsubThemeBuilderTest {
 
         val (_, afterThemes) = repo.scanThemes()
         assertTrue(afterThemes.any { it.localId == "mock_default" })
-        assertTrue(afterThemes.any { it.localId == cloneReport.themeId })
+        val clonedTheme = afterThemes.firstOrNull { it.localId == cloneReport.themeId }
+        assertNotNull(clonedTheme)
+
+        // Verify cloned sub-resource .mrm files have non-zero size & valid SHA-1 matching their .mrc
+        val statusbarSubId = StockVietsubThemeBuilder.deterministicSubLocalId(cloneReport.themeId, "statusbar")
+        val clonedStatusbarMrc = File(rootPath, "content/statusbar/$statusbarSubId.mrc")
+        val clonedStatusbarMrm = File(rootPath, "meta/statusbar/$statusbarSubId.mrm")
+        assertTrue(clonedStatusbarMrc.isFile && clonedStatusbarMrm.isFile)
+        val subMrmObj = org.json.JSONObject(clonedStatusbarMrm.readText(StandardCharsets.UTF_8))
+        assertEquals(clonedStatusbarMrc.length(), subMrmObj.getLong("size"))
+        assertEquals(StockVietsubThemeBuilder.sha1Hex(clonedStatusbarMrc.readBytes()), subMrmObj.getString("hash"))
 
         val cloneBackup = repo.listBackups().first { it.themeId == cloneReport.themeId }
         repo.restoreBackup(cloneBackup).getOrThrow()
@@ -185,5 +211,59 @@ class StockVietsubThemeBuilderTest {
             "Stale backup manifest dir for created-only clone should be deleted",
             repo.listBackups().none { it.themeId == cloneReport.themeId }
         )
+    }
+
+    @Test
+    fun injectLocalizationUpdatesExistingSubResourceMrmHashAndRollsBackCleanly() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val bridge = FileAccessBridge(context)
+        val repo = XiaomiThemeRepository(context, bridge)
+        val catalog = LocalizationPackRepository(context).loadCatalog()
+        val modules = catalog.modulesByProfile["hyperos_2"]!!
+
+        val install = repo.installStockVietsubTheme(
+            modules = modules,
+            profile = catalog.profiles.first { it.id == "hyperos_2" },
+            includeDarkMode = false
+        ).getOrThrow()
+        val dataRoot = File(install.mrmPath).parentFile!!.parentFile!!.parentFile!!
+        val settingsSubId = StockVietsubThemeBuilder.deterministicSubLocalId(install.localId, "com.android.settings")
+        val subMrc = File(dataRoot, "content/com.android.settings/$settingsSubId.mrc")
+        val subMrm = File(dataRoot, "meta/com.android.settings/$settingsSubId.mrm")
+        val origMrmText = subMrm.readText(StandardCharsets.UTF_8)
+        val origHash = org.json.JSONObject(origMrmText).getString("hash")
+
+        val (_, scanned) = repo.scanThemes()
+        val stockTheme = scanned.first { it.localId == install.localId }
+        repo.injectLocalization(
+            theme = stockTheme,
+            selectedModules = modules.filter { it.packageName == "com.android.settings" },
+            includeDarkMode = true,
+            createMissingModules = false,
+            translateMamlAndMetadata = false
+        ).getOrThrow()
+
+        val updatedMrcBytes = subMrc.readBytes()
+        val updatedMrmObj = org.json.JSONObject(subMrm.readText(StandardCharsets.UTF_8))
+        assertEquals(updatedMrcBytes.size.toLong(), updatedMrmObj.getLong("size"))
+        assertEquals(StockVietsubThemeBuilder.sha1Hex(updatedMrcBytes), updatedMrmObj.getString("hash"))
+        assertFalse("Enabling Dark Mode should update sub-resource SHA-1 hash", origHash == updatedMrmObj.getString("hash"))
+
+        val backup = repo.listBackups().first { it.themeId == install.localId }
+        repo.restoreBackup(backup).getOrThrow()
+        assertEquals(origHash, org.json.JSONObject(subMrm.readText(StandardCharsets.UTF_8)).getString("hash"))
+    }
+
+    @Test
+    fun findActiveThemeSelectsOnlyActiveRecord() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val bridge = FileAccessBridge(context)
+        val repo = XiaomiThemeRepository(context, bridge)
+        repo.createEmulatorSampleTheme().getOrThrow()
+        val (_, scanned) = repo.scanThemes()
+        assertTrue(scanned.isNotEmpty())
+        org.junit.Assert.assertNull(XiaomiThemeRepository.findActiveTheme(scanned))
+        val marked = scanned.mapIndexed { idx, t -> if (idx == 0) t.copy(isActiveTheme = true) else t }
+        assertEquals(marked.first().localId, XiaomiThemeRepository.findActiveTheme(marked)?.localId)
     }
 }

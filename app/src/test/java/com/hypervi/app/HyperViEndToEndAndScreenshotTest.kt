@@ -17,6 +17,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.hypervi.app.data.LocalizationPackRepository
 import com.hypervi.app.data.XiaomiThemeRepository
 import com.hypervi.app.engine.MrcArchivePatcher
+import com.hypervi.app.engine.StockVietsubThemeBuilder
 import com.hypervi.app.model.ActionLogEntry
 import com.hypervi.app.model.AntiResetState
 import com.hypervi.app.model.BloatAction
@@ -107,17 +108,21 @@ class HyperViEndToEndAndScreenshotTest {
             assertTrue(lightXml.contains("Hiển thị &amp; độ sáng"))
             assertTrue(darkXml.contains("DarkTemplate"))
 
-            val statusbarMrc = File(rootPath, "content/statusbar/mock_default.mrc")
+            val statusbarSubId = StockVietsubThemeBuilder.deterministicSubLocalId("mock_default", "statusbar")
+            val statusbarMrc = File(rootPath, "content/statusbar/$statusbarSubId.mrc")
+            val statusbarSubMrm = File(rootPath, "meta/statusbar/$statusbarSubId.mrm")
             assertTrue("Missing statusbar.mrc should be auto-created", statusbarMrc.isFile)
+            assertTrue("Missing statusbar.mrm should be auto-created", statusbarSubMrm.isFile)
 
             val backups = themeRepo.listBackups()
             assertEquals(1, backups.size)
-            assertEquals(19, backups.first().createdPaths.size)
+            assertEquals(38, backups.first().createdPaths.size)
             val restoredCount = themeRepo.restoreBackup(backups.first()).getOrThrow()
             assertEquals(2, restoredCount)
             assertTrue(originalMrcBytes.contentEquals(mrcFile.readBytes()))
             assertTrue(originalMrmBytes.contentEquals(mrmFile.readBytes()))
             assertFalse("Synthetic created statusbar.mrc should be deleted on clean rollback", statusbarMrc.isFile)
+            assertFalse("Synthetic created statusbar.mrm should be deleted on clean rollback", statusbarSubMrm.isFile)
 
             val (_, scannedAfter) = themeRepo.scanThemes()
             val sampleInstalledBloat = listOf(
@@ -169,7 +174,7 @@ class HyperViEndToEndAndScreenshotTest {
                     statusBarNetworkSpeedEnabled = true,
                     perAppLocaleCount = 18
                 ),
-                themes = scannedAfter,
+                themes = scannedAfter.mapIndexed { idx, t -> if (idx == 0) t.copy(isActiveTheme = true) else t },
                 packVersion = catalog.packVersion,
                 profiles = catalog.profiles,
                 selectedProfileId = "hyperos_2",

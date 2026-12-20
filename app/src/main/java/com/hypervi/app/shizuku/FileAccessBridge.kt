@@ -375,6 +375,164 @@ class FileAccessBridge(private val context: Context) {
         }
     }
 
+    suspend fun fileSizeAndSha1(path: String): Pair<Long, String>? = withContext(Dispatchers.IO) {
+        if (canUseDirectLocalIo(path)) {
+            val f = File(path)
+            if (f.isFile && f.canRead()) {
+                val computed = runCatching {
+                    val md = java.security.MessageDigest.getInstance("SHA-1")
+                    val buf = ByteArray(64 * 1024)
+                    f.inputStream().use { input ->
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r <= 0) break
+                            md.update(buf, 0, r)
+                        }
+                    }
+                    f.length() to md.digest().joinToString("") { "%02x".format(it) }
+                }.getOrNull()
+                if (computed != null) return@withContext computed
+            }
+        }
+        if (ensureEmbeddedAdbActiveIfPaired()) return@withContext embeddedAdb.fileSizeAndSha1(path)
+        val svc = ensureBoundService()
+        if (svc != null) {
+            val q = EmbeddedAdbManager.shellQuote(path)
+            val raw = runCatching {
+                svc.execShell(
+                    "sz=\$(stat -c %s $q 2>/dev/null || wc -c < $q); " +
+                        "h=\$(sha1sum $q 2>/dev/null | cut -d' ' -f1); " +
+                        "printf '%s|%s\\n' \"\$sz\" \"\$h\""
+                )
+            }.getOrElse { return@withContext null }
+            val (code, out) = parseShellResult(raw)
+            if (code != 0) return@withContext null
+            val line = out.lineSequence().map { it.trim() }.lastOrNull { it.contains('|') } ?: return@withContext null
+            val pipe = line.lastIndexOf('|')
+            val size = line.substring(0, pipe).trim().toLongOrNull() ?: return@withContext null
+            val sha1 = line.substring(pipe + 1).trim().lowercase()
+            if (size < 0L || sha1.length != 40 || !sha1.all { it in '0'..'9' || it in 'a'..'f' }) return@withContext null
+            return@withContext size to sha1
+        }
+        null
+    }
+
+    suspend fun pullFileToLocal(srcPath: String, destFile: File): Boolean = withContext(Dispatchers.IO) {
+        if (canUseDirectLocalIo(srcPath)) {
+            val direct = File(srcPath)
+            if (direct.isFile && direct.canRead()) {
+                val ok = runCatching {
+                    destFile.parentFile?.mkdirs()
+                    direct.inputStream().use { input ->
+                        destFile.outputStream().use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
+                    }
+                    true
+                }.getOrDefault(false)
+                if (ok) return@withContext true
+            }
+        }
+        if (ensureEmbeddedAdbActiveIfPaired()) {
+            return@withContext embeddedAdb.pullFileToLocal(srcPath, destFile)
+        }
+        val svc = ensureBoundService()
+        if (svc != null) {
+            val extDir = context.getExternalFilesDir(null) ?: return@withContext false
+            val staged = File(extDir, "shizuku_pull_${System.nanoTime()}.tmp")
+            return@withContext try {
+                val copied = runCatching { svc.copyFile(srcPath, staged.absolutePath) }.getOrDefault(false)
+                if (!copied || !staged.isFile) return@withContext false
+                destFile.parentFile?.mkdirs()
+                if (destFile.exists()) destFile.delete()
+                if (staged.parentFile == destFile.parentFile && staged.renameTo(destFile)) {
+                    true
+                } else {
+                    staged.inputStream().use { input ->
+                        destFile.outputStream().use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
+                    }
+                    true
+                }
+            } catch (_: Throwable) {
+                false
+            } finally {
+                runCatching { if (staged.exists()) staged.delete() }
+            }
+        }
+        false
+    }
+
+    suspend fun pushLocalFileAtomic(srcFile: File, destPath: String): Boolean = withContext(Dispatchers.IO) {
+        if (!srcFile.isFile) return@withContext false
+        if (canUseDirectLocalIo(destPath)) {
+            val ok = runCatching {
+                val dest = File(destPath)
+                dest.parentFile?.mkdirs()
+                val tmp = File(dest.parentFile, "${dest.name}.hypervi-tmp")
+                srcFile.inputStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
+                if (dest.exists()) dest.delete()
+                if (!tmp.renameTo(dest)) {
+                    srcFile.inputStream().use { input ->
+                        dest.outputStream().use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
+                    }
+                    tmp.delete()
+                }
+                true
+            }.getOrDefault(false)
+            if (ok) return@withContext true
+        }
+        if (ensureEmbeddedAdbActiveIfPaired()) {
+            return@withContext embeddedAdb.pushLocalFileAtomic(srcFile, destPath)
+        }
+        val svc = ensureBoundService()
+        if (svc != null) {
+            val parent = File(destPath).parent ?: return@withContext false
+            val tmpBin = "$destPath.hypervi-tmp"
+            val extDir = context.getExternalFilesDir(null) ?: return@withContext false
+            val srcCanonical = runCatching { srcFile.canonicalPath }.getOrDefault(srcFile.absolutePath)
+            val extCanonical = runCatching { extDir.canonicalPath }.getOrDefault(extDir.absolutePath)
+            val needsStage = !srcCanonical.startsWith(extCanonical)
+            val staged = if (needsStage) File(extDir, "shizuku_push_${System.nanoTime()}.tmp") else srcFile
+            return@withContext try {
+                if (needsStage) {
+                    srcFile.inputStream().use { input ->
+                        staged.outputStream().use { output ->
+                            input.copyTo(output, bufferSize = 64 * 1024)
+                        }
+                    }
+                }
+                staged.setReadable(true, false)
+                val qParent = EmbeddedAdbManager.shellQuote(parent)
+                val qStaged = EmbeddedAdbManager.shellQuote(staged.absolutePath)
+                val qTmp = EmbeddedAdbManager.shellQuote(tmpBin)
+                val qDest = EmbeddedAdbManager.shellQuote(destPath)
+                val raw = runCatching {
+                    svc.execShell(
+                        "mkdir -p $qParent && { chmod 775 $qParent 2>/dev/null || true; } " +
+                            "&& cp -f $qStaged $qTmp && { chmod 664 $qTmp 2>/dev/null || true; } " +
+                            "&& mv -f $qTmp $qDest"
+                    )
+                }.getOrElse { "EXIT=-1" }
+                parseShellResult(raw).first == 0
+            } catch (_: Throwable) {
+                false
+            } finally {
+                if (needsStage) {
+                    runCatching { staged.delete() }
+                }
+            }
+        }
+        false
+    }
+
     suspend fun execShell(command: String): Pair<Int, String> = withContext(Dispatchers.IO) {
         if (ensureEmbeddedAdbActiveIfPaired()) {
             return@withContext embeddedAdb.execShell(command)
