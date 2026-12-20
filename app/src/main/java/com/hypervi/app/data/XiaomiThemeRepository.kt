@@ -309,7 +309,8 @@ class XiaomiThemeRepository(
                     lastPatchedAtMillis = existingBackups[parsed.localId]?.createdAtMillis,
                     lastModifiedEpochSec = mrmFile.mtimeSec,
                     hasChineseText = hasChinese,
-                    hasMamlModules = hasMaml
+                    hasMamlModules = hasMaml,
+                    rawMrmJson = mrmFile.content
                 )
             )
         }
@@ -505,7 +506,8 @@ class XiaomiThemeRepository(
 
             // 3. Update .mrm metadata (new subResources and/or Chinese title/description translation)
             if ((newlyAddedSubResources.isNotEmpty() || translateMamlAndMetadata) && theme.mrmPath.isNotBlank()) {
-                val origMrmBytes = bridge.readFile(theme.mrmPath)
+                val origMrmText = bridge.readTextFile(theme.mrmPath) ?: theme.rawMrmJson
+                val origMrmBytes = origMrmText?.toByteArray(StandardCharsets.UTF_8)
                 if (origMrmBytes != null) {
                     var workingMrm = origMrmBytes
                     var mrmDirty = false
@@ -908,8 +910,8 @@ class XiaomiThemeRepository(
         val descriptPath = "$parent/descript.xml"
         val size = bridge.fileSize(descriptPath)
         if (size <= 0L || size > 256L * 1024L) return false
-        val bytes = bridge.readFile(descriptPath) ?: return false
-        val origText = bytes.toString(StandardCharsets.UTF_8)
+        val origText = bridge.readTextFile(descriptPath) ?: return false
+        val bytes = origText.toByteArray(StandardCharsets.UTF_8)
         val oldStr = origSize.toString()
         val newStr = newSize.toString()
         val patchedText = origText
@@ -957,10 +959,8 @@ class XiaomiThemeRepository(
                 val origBakFile = File(origBakPath)
                 val origBakFileName = origBakFile.name
                 val origParentDir = origBakFile.parent ?: "/storage/emulated/0/MIUI/backup/AllBackup/orig"
-                val origDescriptBytes = bridge.readFile("$origParentDir/descript.xml")
-                val origDescriptText = origDescriptBytes
-                    ?.takeIf { it.size in 1..(256 * 1024) }
-                    ?.toString(StandardCharsets.UTF_8)
+                val origDescriptText = bridge.readTextFile("$origParentDir/descript.xml")
+                    ?.takeIf { it.isNotEmpty() && it.length <= 256 * 1024 }
 
                 val buildRes = BakArchivePatcher.addStandaloneThemeToBakFile(
                     sourceBak = localOrig,
@@ -1065,9 +1065,7 @@ class XiaomiThemeRepository(
             val stageDir = File(workDir, "staged").apply { mkdirs() }
             try {
                 val newLocalId = "hypervn_vi_${sha256Hex(sourceTheme.localId.toByteArray(StandardCharsets.UTF_8)).take(10)}"
-                val origMrmBytes = bridge.readFile(sourceTheme.mrmPath)
-                    ?: throw IllegalStateException("Không đọc được tệp .mrm gốc của chủ đề ${sourceTheme.title}")
-                val origObj = JSONObject(origMrmBytes.toString(StandardCharsets.UTF_8).trimStart('\uFEFF'))
+                val origObj = readThemeMrmJson(sourceTheme)
 
                 val rawTitle = sourceTheme.title.replace(Regex("\\s*\\(Việt hóa\\)$"), "").trim().ifBlank { "HyperVN Theme" }
                 val translatedBaseTitle = if (translateMamlAndMetadata && MamlThemeTranslator.containsChinese(rawTitle)) {
@@ -1243,9 +1241,16 @@ class XiaomiThemeRepository(
                 origObj.put("assemblyId", newLocalId)
                 origObj.put("productId", JSONObject.NULL)
                 origObj.put("rightsPath", JSONObject.NULL)
+                origObj.put("metaPath", JSONObject.NULL)
+                origObj.put("contentPath", JSONObject.NULL)
+                origObj.put("parentResources", JSONArray())
+                origObj.put("isBackUpVersion", false)
+                origObj.put("themeType", 0)
+                origObj.remove("modulePath")
                 origObj.put("price", 0)
                 origObj.put("bought", true)
                 origObj.put("check_bought", true)
+                origObj.put("hash", StockVietsubThemeBuilder.sha1Hex("$newLocalId|$totalMrcSize|$totalStrings|$stamp".toByteArray(StandardCharsets.UTF_8)))
                 origObj.put("size", totalMrcSize)
                 origObj.put("updatedTime", stamp)
                 origObj.put("subResources", subResources)
@@ -1298,9 +1303,8 @@ class XiaomiThemeRepository(
                         val origBakFile = File(origBakPath)
                         val origBakFileName = origBakFile.name
                         val origParentDir = origBakFile.parent ?: "/storage/emulated/0/MIUI/backup/AllBackup/orig"
-                        val origDescriptText = bridge.readFile("$origParentDir/descript.xml")
-                            ?.takeIf { it.size in 1..(256 * 1024) }
-                            ?.toString(StandardCharsets.UTF_8)
+                        val origDescriptText = bridge.readTextFile("$origParentDir/descript.xml")
+                            ?.takeIf { it.isNotEmpty() && it.length <= 256 * 1024 }
 
                         val bakBuild = BakArchivePatcher.addStagedThemeToBakFile(
                             sourceBak = localOrigBak,
@@ -1615,9 +1619,7 @@ class XiaomiThemeRepository(
             }
 
             // 2. Clone & rebrand .mrm metadata so Theme Manager treats it as a new standalone local theme
-            val origMrmBytes = bridge.readFile(sourceTheme.mrmPath)
-                ?: throw IllegalStateException("Không đọc được tệp .mrm gốc của chủ đề ${sourceTheme.title}")
-            val mrmObj = JSONObject(origMrmBytes.toString(StandardCharsets.UTF_8).trimStart('\uFEFF'))
+            val mrmObj = readThemeMrmJson(sourceTheme)
             val cleanBaseTitle = sourceTheme.title
                 .replace(Regex("\\s*\\(Việt hóa\\)$"), "")
                 .trim()
@@ -1824,9 +1826,10 @@ class XiaomiThemeRepository(
         val subLocalId = fileName.removeSuffix(".mrc").removeSuffix(".MRC").trim()
         if (subLocalId.isEmpty() || subLocalId.contains('/')) return
         val subMrmPath = "$dataRoot/meta/$resourceCode/$subLocalId.mrm"
-        val origSubMrm = bridge.readFile(subMrmPath) ?: return
+        val origSubMrmText = bridge.readTextFile(subMrmPath) ?: return
+        val origSubMrm = origSubMrmText.toByteArray(StandardCharsets.UTF_8)
         val updated = runCatching {
-            val root = JSONObject(origSubMrm.toString(StandardCharsets.UTF_8).trimStart('\uFEFF'))
+            val root = JSONObject(origSubMrmText.trimStart('\uFEFF'))
             root.put("size", patchedBytes.size.toLong())
             root.put("hash", StockVietsubThemeBuilder.sha1Hex(patchedBytes))
             root.put("updatedTime", System.currentTimeMillis())
@@ -1970,6 +1973,22 @@ class XiaomiThemeRepository(
                 createdPaths = createdPaths
             )
         }.getOrNull()
+    }
+
+    private suspend fun readThemeMrmJson(theme: ThemeRecord): JSONObject {
+        val liveText = bridge.readTextFile(theme.mrmPath)?.trimStart('\uFEFF')
+        if (!liveText.isNullOrBlank()) {
+            val parsed = runCatching { JSONObject(liveText) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        val cachedText = theme.rawMrmJson?.trimStart('\uFEFF')
+        if (!cachedText.isNullOrBlank()) {
+            val parsed = runCatching { JSONObject(cachedText) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        throw IllegalStateException(
+            "Không đọc được tệp .mrm gốc của chủ đề ${theme.title} (${theme.mrmPath}). Hãy kiểm tra kết nối ADB không dây rồi bấm Quét lại."
+        )
     }
 
     private fun sanitizeId(raw: String): String {

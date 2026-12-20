@@ -104,7 +104,8 @@ data class ThemeRecord(
     val lastPatchedAtMillis: Long? = null,
     val lastModifiedEpochSec: Long = 0L,
     val hasChineseText: Boolean = false,
-    val hasMamlModules: Boolean = false
+    val hasMamlModules: Boolean = false,
+    val rawMrmJson: String? = null
 )
 
 data class DeliveredThemeResult(

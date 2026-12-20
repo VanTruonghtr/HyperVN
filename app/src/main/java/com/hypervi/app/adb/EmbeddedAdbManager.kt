@@ -581,25 +581,41 @@ class EmbeddedAdbManager private constructor(
 
     suspend fun pullFileToLocal(srcPath: String, destFile: File): Boolean = withContext(Dispatchers.IO) {
         val extDir = appContext.getExternalFilesDir(null) ?: return@withContext false
+        extDir.mkdirs()
         val staged = File(extDir, "adb_pull_${System.nanoTime()}.tmp")
         try {
+            val qExt = shellQuote(extDir.absolutePath)
+            val qSrc = shellQuote(srcPath)
+            val qStaged = shellQuote(staged.absolutePath)
             val (code, _) = execShell(
-                "cp -f ${shellQuote(srcPath)} ${shellQuote(staged.absolutePath)} " +
-                    "&& { chmod 664 ${shellQuote(staged.absolutePath)} 2>/dev/null || true; }",
+                "mkdir -p $qExt 2>/dev/null; " +
+                    "(cp -f $qSrc $qStaged 2>/dev/null || cat $qSrc > $qStaged 2>/dev/null) " +
+                    "&& { chmod 664 $qStaged 2>/dev/null || true; }",
                 timeoutMs = 60_000L
             )
-            if (code != 0 || !staged.isFile) return@withContext false
-            destFile.parentFile?.mkdirs()
-            if (destFile.exists()) destFile.delete()
-            if (staged.parentFile == destFile.parentFile && staged.renameTo(destFile)) {
+            if (code == 0 && staged.isFile && staged.canRead()) {
+                destFile.parentFile?.mkdirs()
+                if (destFile.exists()) destFile.delete()
+                if (staged.parentFile == destFile.parentFile && staged.renameTo(destFile)) {
+                    return@withContext true
+                }
+                staged.inputStream().use { input ->
+                    destFile.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
                 return@withContext true
             }
-            staged.inputStream().use { input ->
-                destFile.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
+            val sz = fileSize(srcPath)
+            if (sz in 1L..(16L * 1024L * 1024L)) {
+                val b64Bytes = readFileViaBase64(srcPath)
+                if (b64Bytes != null && b64Bytes.isNotEmpty()) {
+                    destFile.parentFile?.mkdirs()
+                    destFile.writeBytes(b64Bytes)
+                    return@withContext true
                 }
             }
-            true
+            false
         } catch (_: Throwable) {
             false
         } finally {
@@ -612,6 +628,7 @@ class EmbeddedAdbManager private constructor(
         val parent = File(destPath).parent ?: return@withContext false
         val tmpBin = "$destPath.hypervi-tmp"
         val extDir = appContext.getExternalFilesDir(null) ?: return@withContext false
+        extDir.mkdirs()
         val srcCanonical = runCatching { srcFile.canonicalPath }.getOrDefault(srcFile.absolutePath)
         val extCanonical = runCatching { extDir.canonicalPath }.getOrDefault(extDir.absolutePath)
         val needsStage = !srcCanonical.startsWith(extCanonical)
@@ -625,11 +642,15 @@ class EmbeddedAdbManager private constructor(
                 }
             }
             staged.setReadable(true, false)
-            val cmd = "mkdir -p ${shellQuote(parent)} " +
-                "&& { chmod 775 ${shellQuote(parent)} 2>/dev/null || true; } " +
-                "&& cp -f ${shellQuote(staged.absolutePath)} ${shellQuote(tmpBin)} " +
-                "&& { chmod 664 ${shellQuote(tmpBin)} 2>/dev/null || true; } " +
-                "&& mv -f ${shellQuote(tmpBin)} ${shellQuote(destPath)}"
+            val qParent = shellQuote(parent)
+            val qStaged = shellQuote(staged.absolutePath)
+            val qTmp = shellQuote(tmpBin)
+            val qDest = shellQuote(destPath)
+            val cmd = "mkdir -p $qParent " +
+                "&& { chmod 775 $qParent 2>/dev/null || true; } " +
+                "&& (cp -f $qStaged $qTmp 2>/dev/null || cat $qStaged > $qTmp 2>/dev/null) " +
+                "&& { chmod 664 $qTmp 2>/dev/null || true; } " +
+                "&& mv -f $qTmp $qDest"
             val (code, _) = execShell(cmd, timeoutMs = 60_000L)
             code == 0
         } catch (_: Throwable) {
@@ -641,12 +662,47 @@ class EmbeddedAdbManager private constructor(
         }
     }
 
-    suspend fun readFile(path: String): ByteArray? {
-        val (code, out) = execShell("base64 ${shellQuote(path)}", timeoutMs = 45_000L)
+    private suspend fun readFileViaBase64(path: String): ByteArray? {
+        val qPath = shellQuote(path)
+        val (code, out) = execShell("(base64 $qPath 2>/dev/null || toybox base64 $qPath 2>/dev/null)", timeoutMs = 45_000L)
         if (code != 0) return null
-        val cleaned = out.replace("\n", "").replace("\r", "").trim()
-        if (cleaned.isEmpty()) return ByteArray(0)
-        return runCatching { Base64.decode(cleaned, Base64.DEFAULT) }.getOrNull()
+        if (out.trim().isEmpty()) {
+            return if (fileSize(path) == 0L) ByteArray(0) else null
+        }
+        return decodeBase64Payload(out)
+    }
+
+    suspend fun readFile(path: String): ByteArray? = withContext(Dispatchers.IO) {
+        val extDir = appContext.getExternalFilesDir(null)
+        if (extDir != null) {
+            extDir.mkdirs()
+            val staged = File(extDir, "adb_read_${System.nanoTime()}.tmp")
+            try {
+                val qExt = shellQuote(extDir.absolutePath)
+                val qSrc = shellQuote(path)
+                val qStaged = shellQuote(staged.absolutePath)
+                val (code, _) = execShell(
+                    "mkdir -p $qExt 2>/dev/null; " +
+                        "(cp -f $qSrc $qStaged 2>/dev/null || cat $qSrc > $qStaged 2>/dev/null) " +
+                        "&& { chmod 664 $qStaged 2>/dev/null || true; }",
+                    timeoutMs = 30_000L
+                )
+                if (code == 0 && staged.isFile && staged.canRead() && staged.length() <= 64L * 1024L * 1024L) {
+                    return@withContext staged.readBytes()
+                }
+            } catch (_: Throwable) {
+                // Fall through to base64
+            } finally {
+                runCatching { if (staged.exists()) staged.delete() }
+            }
+        }
+        readFileViaBase64(path)
+    }
+
+    suspend fun readTextFile(path: String): String? = withContext(Dispatchers.IO) {
+        readFile(path)?.toString(StandardCharsets.UTF_8)?.let { return@withContext it }
+        val (code, out) = execShell("cat ${shellQuote(path)} 2>/dev/null", timeoutMs = 20_000L)
+        if (code == 0 && out.isNotEmpty()) out else null
     }
 
     suspend fun writeFileAtomic(destPath: String, data: ByteArray): Boolean {
@@ -658,15 +714,20 @@ class EmbeddedAdbManager private constructor(
         if (data.size > 16_000) {
             val extDir = appContext.getExternalFilesDir(null)
             if (extDir != null) {
+                extDir.mkdirs()
                 val staged = File(extDir, "adb_stage_${System.nanoTime()}.tmp")
                 try {
                     staged.writeBytes(data)
                     staged.setReadable(true, false)
-                    val fastCmd = "mkdir -p ${shellQuote(parent)} " +
-                        "&& { chmod 775 ${shellQuote(parent)} 2>/dev/null || true; } " +
-                        "&& cp -f ${shellQuote(staged.absolutePath)} ${shellQuote(tmpBin)} " +
-                        "&& chmod 664 ${shellQuote(tmpBin)} " +
-                        "&& mv -f ${shellQuote(tmpBin)} ${shellQuote(destPath)}"
+                    val qParent = shellQuote(parent)
+                    val qStaged = shellQuote(staged.absolutePath)
+                    val qTmp = shellQuote(tmpBin)
+                    val qDest = shellQuote(destPath)
+                    val fastCmd = "mkdir -p $qParent " +
+                        "&& { chmod 775 $qParent 2>/dev/null || true; } " +
+                        "&& (cp -f $qStaged $qTmp 2>/dev/null || cat $qStaged > $qTmp 2>/dev/null) " +
+                        "&& chmod 664 $qTmp " +
+                        "&& mv -f $qTmp $qDest"
                     val (fastCode, _) = execShell(fastCmd, timeoutMs = 30_000L)
                     if (fastCode == 0) return true
                 } catch (_: Throwable) {
@@ -843,6 +904,25 @@ class EmbeddedAdbManager private constructor(
 
         fun shellQuote(value: String): String {
             return "'" + value.replace("'", "'\"'\"'") + "'"
+        }
+
+        fun decodeBase64Payload(raw: String): ByteArray? {
+            val linePattern = Regex("^[A-Za-z0-9+/=]+$")
+            val joined = raw
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && linePattern.matches(it) }
+                .joinToString("")
+            if (joined.length < 4) return null
+            val padded = when (joined.length % 4) {
+                0 -> joined
+                2 -> "$joined=="
+                3 -> "$joined="
+                else -> return null
+            }
+            return runCatching { java.util.Base64.getDecoder().decode(padded) }.getOrNull()
         }
 
         fun normalizeIpForMatch(rawIp: String): String {

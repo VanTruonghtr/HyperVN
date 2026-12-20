@@ -316,4 +316,65 @@ class StockVietsubThemeBuilderTest {
         val marked = scanned.mapIndexed { idx, t -> if (idx == 0) t.copy(isActiveTheme = true) else t }
         assertEquals(marked.first().localId, XiaomiThemeRepository.findActiveTheme(marked)?.localId)
     }
+
+    @Test
+    fun translateThemeToBackupAndMtzSucceedsUsingCachedRawMrmJsonWhenLivePathMissing() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val bridge = FileAccessBridge(context)
+        val repo = XiaomiThemeRepository(context, bridge)
+        val catalog = LocalizationPackRepository(context).loadCatalog()
+        val modules = catalog.modulesByProfile["hyperos_2"]!!
+
+        repo.createEmulatorSampleTheme().getOrThrow()
+        val (_, scanned) = repo.scanThemes()
+        val original = scanned.first { it.localId == "mock_default" }
+        assertNotNull("scanThemes should cache rawMrmJson", original.rawMrmJson)
+
+        val brokenLivePath = original.copy(
+            mrmPath = "/storage/emulated/0/Android/data/com.android.thememanager/files/MIUI/theme/.data/meta/theme/missing.mrm"
+        )
+        val delivered = repo.translateThemeToBackupAndMtz(
+            sourceTheme = brokenLivePath,
+            selectedModules = modules,
+            includeDarkMode = true,
+            createMissingModules = true
+        ).getOrThrow()
+
+        val mtzFile = File(delivered.mtzPath)
+        assertTrue(mtzFile.isFile)
+        var descriptionXml: String? = null
+        val entryNames = mutableSetOf<String>()
+        ZipInputStream(ByteArrayInputStream(mtzFile.readBytes())).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                entryNames.add(e.name)
+                if (e.name == "description.xml") {
+                    descriptionXml = zis.readBytes().toString(StandardCharsets.UTF_8)
+                }
+                zis.closeEntry()
+                e = zis.nextEntry
+            }
+        }
+        assertTrue(entryNames.contains("com.android.settings"))
+        assertNotNull(descriptionXml)
+        assertTrue(descriptionXml!!.contains("<platform>"))
+        assertTrue(mtzFile.delete())
+    }
+
+    @Test
+    fun resolveMtzEntryNameMapsWallpapersGadgetsAndSkipsInvalidBlobs() {
+        val zipHdr = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00)
+        val pngHdr = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val jpgHdr = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+
+        assertEquals("wallpaper/default_wallpaper.jpg", StockVietsubThemeBuilder.resolveMtzEntryName("wallpaper", false, jpgHdr))
+        assertEquals("wallpaper/default_wallpaper.png", StockVietsubThemeBuilder.resolveMtzEntryName("wallpaper", false, pngHdr))
+        assertEquals("wallpaper/default_lock_wallpaper.png", StockVietsubThemeBuilder.resolveMtzEntryName("lockwallpaper", false, pngHdr))
+        assertEquals("gadgets/clock_2x4.mtz", StockVietsubThemeBuilder.resolveMtzEntryName("clock_2x4", true, zipHdr))
+        assertEquals("boots/bootanimation.zip", StockVietsubThemeBuilder.resolveMtzEntryName("boots", true, zipHdr))
+        assertEquals("com.android.settings", StockVietsubThemeBuilder.resolveMtzEntryName("com.android.settings", true, zipHdr))
+        org.junit.Assert.assertNull(StockVietsubThemeBuilder.resolveMtzEntryName("fonts", false, jpgHdr))
+        org.junit.Assert.assertNull(StockVietsubThemeBuilder.resolveMtzEntryName("preview", false, pngHdr))
+        org.junit.Assert.assertNull(StockVietsubThemeBuilder.resolveMtzEntryName("theme", true, zipHdr))
+    }
 }

@@ -31,7 +31,7 @@ object StockVietsubThemeBuilder {
     const val STOCK_LOCAL_ID = "hypervn_stock_vietsub_v1"
     const val STOCK_TITLE_VI = "HyperVN — Việt hóa Gốc HyperOS"
     const val STOCK_AUTHOR = "htr / HyperVN"
-    const val STOCK_VERSION = "2.9.0"
+    const val STOCK_VERSION = "2.9.1"
     const val STOCK_MTZ_FILENAME = "HyperVN_Stock_Vietsub.mtz"
 
     data class StagedSubModule(
@@ -419,8 +419,9 @@ object StockVietsubThemeBuilder {
             writtenEntries.add("description.xml")
 
             for (sub in staged.subModules) {
-                if (!sub.mrcFile.isFile) continue
-                val entryName = MrmFileParser.RESOURCE_CODE_TO_PACKAGE[sub.resourceCode] ?: sub.resourceCode
+                if (!sub.mrcFile.isFile || sub.mrcFile.length() == 0L) continue
+                val head = readFileHeader(sub.mrcFile, 8)
+                val entryName = resolveMtzEntryName(sub.resourceCode, looksLikeZipHeader(head), head) ?: continue
                 if (!writtenEntries.add(entryName)) continue
                 zos.putNextEntry(ZipEntry(entryName).apply { time = 0L })
                 sub.mrcFile.inputStream().use { input ->
@@ -434,6 +435,59 @@ object StockVietsubThemeBuilder {
             }
         }
         return outMtzFile
+    }
+
+    internal fun resolveMtzEntryName(resourceCode: String, isZip: Boolean, headerBytes: ByteArray): String? {
+        val code = resourceCode.trim()
+        if (code.isEmpty() || code == "theme") return null
+        return when (code) {
+            "wallpaper" -> if (!isZip) {
+                if (isPngHeader(headerBytes)) "wallpaper/default_wallpaper.png" else "wallpaper/default_wallpaper.jpg"
+            } else null
+            "lockwallpaper" -> if (!isZip) {
+                if (isPngHeader(headerBytes)) "wallpaper/default_lock_wallpaper.png" else "wallpaper/default_lock_wallpaper.jpg"
+            } else null
+            "boots", "bootanimation" -> if (isZip) "boots/bootanimation.zip" else null
+            "bootaudio" -> "boots/bootaudio.mp3"
+            "clock_2x4", "clock_1x2", "clock_2x2", "clock_3x4",
+            "photoframe_2x2", "photoframe_2x4", "photoframe_4x4" -> if (isZip) "gadgets/$code.mtz" else null
+            "icons" -> if (isZip) "icons" else null
+            "lockscreen", "lockstyle" -> if (isZip) "lockscreen" else null
+            else -> {
+                val mapped = MrmFileParser.RESOURCE_CODE_TO_PACKAGE[code]
+                if (isZip && (mapped != null || code.contains('.'))) {
+                    mapped ?: code
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    private fun readFileHeader(file: File, maxLen: Int): ByteArray {
+        val buf = ByteArray(maxLen)
+        return runCatching {
+            file.inputStream().use { input ->
+                val r = input.read(buf)
+                if (r <= 0) ByteArray(0) else if (r == maxLen) buf else buf.copyOf(r)
+            }
+        }.getOrDefault(ByteArray(0))
+    }
+
+    private fun looksLikeZipHeader(header: ByteArray): Boolean {
+        return header.size >= 4 &&
+            header[0] == 0x50.toByte() &&
+            header[1] == 0x4B.toByte() &&
+            header[2] == 0x03.toByte() &&
+            header[3] == 0x04.toByte()
+    }
+
+    private fun isPngHeader(header: ByteArray): Boolean {
+        return header.size >= 4 &&
+            header[0] == 0x89.toByte() &&
+            header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() &&
+            header[3] == 0x47.toByte()
     }
 
     private fun localizedMap(value: String): JSONObject {
@@ -465,6 +519,7 @@ object StockVietsubThemeBuilder {
                 <author>$escAuthor</author>
                 <designer>$escAuthor</designer>
                 <version>$escVersion</version>
+                <platform>$uiVersion</platform>
                 <uiVersion>$uiVersion</uiVersion>
                 <miuiAdapterVersion>$escAdapter</miuiAdapterVersion>
                 <description>$escDesc</description>

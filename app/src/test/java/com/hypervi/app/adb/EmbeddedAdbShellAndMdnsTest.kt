@@ -126,4 +126,18 @@ class EmbeddedAdbShellAndMdnsTest {
         assertEquals("482910" to 38412, AdbPairingNotificationReceiver.parseNotificationPairingInput("38412:482910"))
         assertEquals("" to null, AdbPairingNotificationReceiver.parseNotificationPairingInput("1234"))
     }
+
+    @Test
+    fun decodeBase64Payload_ignoresStderrNoiseAndDecodesUtf8Json() {
+        val sample = "{\"title\":\"Chủ đề Việt hóa\"}"
+        val encoded = java.util.Base64.getEncoder().encodeToString(sample.toByteArray(Charsets.UTF_8))
+        val wrapped = encoded.chunked(12).joinToString("\r\n")
+        val noisy = "WARNING: linker: unsupported flags\r\n$wrapped\r\nsh: echo done\r\n"
+
+        assertEquals(sample, String(EmbeddedAdbManager.decodeBase64Payload(encoded)!!, Charsets.UTF_8))
+        assertEquals(sample, String(EmbeddedAdbManager.decodeBase64Payload(wrapped)!!, Charsets.UTF_8))
+        assertEquals(sample, String(EmbeddedAdbManager.decodeBase64Payload(noisy)!!, Charsets.UTF_8))
+        assertNull(EmbeddedAdbManager.decodeBase64Payload("not valid base64 !!!"))
+        assertNull(EmbeddedAdbManager.decodeBase64Payload("   "))
+    }
 }

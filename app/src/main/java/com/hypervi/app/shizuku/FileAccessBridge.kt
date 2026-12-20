@@ -282,16 +282,50 @@ class FileAccessBridge(private val context: Context) {
     }
 
     suspend fun readFile(path: String): ByteArray? = withContext(Dispatchers.IO) {
-        if (ensureEmbeddedAdbActiveIfPaired()) return@withContext embeddedAdb.readFile(path)
+        if (canUseDirectLocalIo(path)) {
+            val file = File(path)
+            if (file.isFile && file.canRead()) {
+                val direct = runCatching { file.readBytes() }.getOrNull()
+                if (direct != null) return@withContext direct
+            }
+        }
+        if (ensureEmbeddedAdbActiveIfPaired()) {
+            val fromAdb = embeddedAdb.readFile(path)
+            if (fromAdb != null) return@withContext fromAdb
+        }
         val svc = ensureBoundService()
         if (svc != null) {
-            runCatching { svc.readFile(path) }.getOrNull()
-        } else if (canUseDirectLocalIo(path)) {
-            val file = File(path)
-            if (file.isFile && file.canRead()) runCatching { file.readBytes() }.getOrNull() else null
-        } else {
-            null
+            val fromBinder = runCatching { svc.readFile(path) }.getOrNull()
+            if (fromBinder != null) return@withContext fromBinder
+            val extDir = context.getExternalFilesDir(null)
+            if (extDir != null) {
+                extDir.mkdirs()
+                val staged = File(extDir, "shizuku_read_${System.nanoTime()}.tmp")
+                try {
+                    val copied = runCatching { svc.copyFile(path, staged.absolutePath) }.getOrDefault(false)
+                    if (copied && staged.isFile && staged.canRead() && staged.length() <= 64L * 1024L * 1024L) {
+                        return@withContext staged.readBytes()
+                    }
+                } catch (_: Throwable) {
+                    // Fall through to null
+                } finally {
+                    runCatching { if (staged.exists()) staged.delete() }
+                }
+            }
         }
+        null
+    }
+
+    suspend fun readTextFile(path: String): String? = withContext(Dispatchers.IO) {
+        readFile(path)?.toString(Charsets.UTF_8)?.let { return@withContext it }
+        if (ensureEmbeddedAdbActiveIfPaired()) {
+            embeddedAdb.readTextFile(path)?.let { return@withContext it }
+        }
+        if (ensureBoundService() != null) {
+            val (code, out) = execShell("cat ${EmbeddedAdbManager.shellQuote(path)} 2>/dev/null")
+            if (code == 0 && out.isNotEmpty()) return@withContext out
+        }
+        null
     }
 
     suspend fun writeFileAtomic(destPath: String, data: ByteArray): Boolean = withContext(Dispatchers.IO) {
@@ -466,6 +500,7 @@ class FileAccessBridge(private val context: Context) {
         val svc = ensureBoundService()
         if (svc != null) {
             val extDir = context.getExternalFilesDir(null) ?: return@withContext false
+            extDir.mkdirs()
             val staged = File(extDir, "shizuku_pull_${System.nanoTime()}.tmp")
             return@withContext try {
                 val copied = runCatching { svc.copyFile(srcPath, staged.absolutePath) }.getOrDefault(false)
@@ -524,6 +559,7 @@ class FileAccessBridge(private val context: Context) {
             val parent = File(destPath).parent ?: return@withContext false
             val tmpBin = "$destPath.hypervi-tmp"
             val extDir = context.getExternalFilesDir(null) ?: return@withContext false
+            extDir.mkdirs()
             val srcCanonical = runCatching { srcFile.canonicalPath }.getOrDefault(srcFile.absolutePath)
             val extCanonical = runCatching { extDir.canonicalPath }.getOrDefault(extDir.absolutePath)
             val needsStage = !srcCanonical.startsWith(extCanonical)
@@ -544,7 +580,8 @@ class FileAccessBridge(private val context: Context) {
                 val raw = runCatching {
                     svc.execShell(
                         "mkdir -p $qParent && { chmod 775 $qParent 2>/dev/null || true; } " +
-                            "&& cp -f $qStaged $qTmp && { chmod 664 $qTmp 2>/dev/null || true; } " +
+                            "&& (cp -f $qStaged $qTmp 2>/dev/null || cat $qStaged > $qTmp 2>/dev/null) " +
+                            "&& { chmod 664 $qTmp 2>/dev/null || true; } " +
                             "&& mv -f $qTmp $qDest"
                     )
                 }.getOrElse { "EXIT=-1" }
