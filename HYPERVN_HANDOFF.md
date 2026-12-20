@@ -1,10 +1,15 @@
-# HyperVN — Handoff (`v2.8.0`, `versionCode = 12` — Root-Cause Fix for Wireless ADB & Scanners)
+# HyperVN — Handoff (`v2.8.0`, `versionCode = 12` — Root-Cause Fix & Live GitHub OTA)
 
 ## Trạng thái mới nhất (`v2.8.0`)
-- **APK ký `htr`**: `d:\HyperVN\HyperVN-v2.8.0-htr-signed.apk` (`12.387.972` bytes, `apksigner` v3 verified, `CN=htr, OU=HyperVN, O=htr, L=VN, C=VN`).
+- **GitHub Repo**: `https://github.com/VanTruonghtr/HyperVN` (nhánh `main`, đã loại trừ `keystore/`, `keystore.properties`, `local.properties`, `device_backups/`, `*.apk`, `*.jks`, `*.mp4`, `hypervn-vi-pack.zip`).
+- **GitHub Release (`v2.8.0`)**: `https://github.com/VanTruonghtr/HyperVN/releases/tag/v2.8.0`
+  - **APK OTA**: `https://github.com/VanTruonghtr/HyperVN/releases/download/v2.8.0/HyperVN-v2.8.0-htr-signed.apk` (`12.387.978` bytes, SHA-256 `8a90ea61e6389781ee1290383cf919c1068f77fe8451f402fd8ad7ec35ef2833`)
+  - **Pack OTA**: `https://github.com/VanTruonghtr/HyperVN/releases/download/v2.8.0/hypervn-vi-pack.zip` (`31.713` bytes, 20 module / 633 chuỗi Cài đặt gộp HyperOS 1–4, SHA-256 `0268fd5d349154bf9550e1704201101247830d6c8df3537f3f159df5fbcc96ba`)
+- **App OTA API**: `AppUpdateChecker.DEFAULT_RELEASES_API = "https://api.github.com/repos/VanTruonghtr/HyperVN/releases/latest"` (tải thẳng asset `.apk`).
+- **APK ký `htr`**: `d:\HyperVN\HyperVN-v2.8.0-htr-signed.apk` (`12.387.978` bytes, `apksigner` v3 verified, `CN=htr, OU=HyperVN, O=htr, L=VN, C=VN`).
 - **Tương thích trang nhớ 16 KB (Android 16/17 · Snapdragon 8 Elite Gen 5)**: `zipalign -c -P 16 4` exit `0`.
 - **Danh tính ứng dụng**: `HyperVN`, `applicationId = "com.htr.hypervn"`, namespace `com.hypervi.app`, keystore `keystore/hypervn-htr.jks`, `minSdk = 29`, `targetSdk = 35`, `QUERY_ALL_PACKAGES` enabled.
-- **Kiểm thử tự động**: **50/50 tests passed, 0 failures, 0 errors** (Debug + Release + R8 `minifyReleaseWithR8` + `lintVitalRelease` + Robolectric Compose E2E).
+- **Kiểm thử tự động**: **51/51 tests passed, 0 failures, 0 errors** (Debug + Release + R8 `minifyReleaseWithR8` + `lintVitalRelease` + Robolectric Compose E2E).
   - `EmbeddedAdbShellAndMdnsTest`: 9/9 passed (framed `exec:sh` & PTY `shell:` `\r\n` parsing, sentinel stop before EOF, `LocalAdbMdnsDiscovery` IPv6 `%wlan0` & foreign LAN rejection, `127.0.0.1` loopback-first candidate order, `shouldRetryDroppedSocket`, RemoteInput `mã cổng` parsing).
   - `BloatwareDeepScannerTest`: 7/7 passed (catalog `v2026.12.3` 174 gói, 0 trùng `PROTECTED_CORE_PACKAGES`, Toybox `ServiceRecord{` `\r\n` snapshot parser, batched `.mrm`/`.mrc` `\r\n` parsers, `selectBestThemeDataRoot`, `MrmFileParser` fallback).
   - `HyperOsToolsUnitTest`: 10/10 passed.
