@@ -22,7 +22,7 @@ object StockVietsubThemeBuilder {
     const val STOCK_LOCAL_ID = "hypervn_stock_vietsub_v1"
     const val STOCK_TITLE_VI = "HyperVN — Việt hóa Gốc HyperOS"
     const val STOCK_AUTHOR = "htr / HyperVN"
-    const val STOCK_VERSION = "2.8.0"
+    const val STOCK_VERSION = "2.8.1"
     const val STOCK_MTZ_FILENAME = "HyperVN_Stock_Vietsub.mtz"
 
     data class StockThemeBuildResult(

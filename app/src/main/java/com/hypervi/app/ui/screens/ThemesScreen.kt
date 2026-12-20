@@ -179,53 +179,6 @@ fun ThemesScreen(
             )
         }
 
-        val chineseCount = state.themes.count { it.hasChineseText }
-        if (chineseCount > 0 || state.isBatchTranslatingThemes) {
-            item(key = "batch_translate_zh") {
-                LiquidGlassCard(
-                    animateSize = true,
-                    showBorderBeam = state.isBatchTranslatingThemes
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
-                    ) {
-                        Text(
-                            text = if (state.isBatchTranslatingThemes) {
-                                state.batchTranslateStatus ?: "Đang dịch chủ đề tiếng Trung..."
-                            } else {
-                                "Phát hiện $chineseCount chủ đề có tiếng Trung"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Dịch tên .mrm, mô tả và toàn bộ chuỗi MAML khóa/đồng hồ/AOD sang tiếng Việt 1 chạm (tự sao lưu gốc SHA-256).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LiquidPrimaryButton(
-                            onClick = onTranslateAllChineseThemes,
-                            enabled = !state.isBatchTranslatingThemes && state.isPatchingThemeId == null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (state.isBatchTranslatingThemes) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(HyperViTokens.IconSizeSmall),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.width(HyperViTokens.SpaceSm))
-                                Text("Đang dịch hàng loạt", style = MaterialTheme.typography.labelLarge)
-                            } else {
-                                Text("Dịch nhanh $chineseCount chủ đề tiếng Trung", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         item(key = "last_patch_report") {
             AnimatedVisibility(
                 visible = state.lastPatchReport != null,
@@ -451,7 +404,7 @@ private fun OneTapFullVietsubPanel(
                     )
                     Text(
                         text = progress.completedSummary
-                            ?: "Tự chuyển Tiếng Việt, cài & sao lưu Chủ đề Việt hóa Gốc ($moduleCount app · $totalStringCount chuỗi, trọng tâm Cài đặt), bật Google, sửa thông báo & khóa chống đặt lại. Tắt app vẫn giữ nguyên Tiếng Việt.",
+                            ?: "Tự chuyển Tiếng Việt, cài & sao lưu Chủ đề Việt hóa Gốc ($moduleCount app · $totalStringCount chuỗi, trọng tâm Cài đặt), tự dịch luôn mọi chủ đề tiếng Trung trên máy, bật Google, sửa thông báo & khóa chống đặt lại. Tắt app vẫn giữ nguyên Tiếng Việt.",
                         style = MaterialTheme.typography.bodySmall,
                         color = if ((progress.completedSummary != null || stockInstalled) && !busy) {
                             liquid.successOnSurfaceMuted
