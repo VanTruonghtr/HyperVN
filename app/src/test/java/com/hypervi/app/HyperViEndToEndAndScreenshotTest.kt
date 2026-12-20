@@ -182,6 +182,7 @@ class HyperViEndToEndAndScreenshotTest {
                 includeDarkModeXml = true,
                 autoApplyVietnameseLocale = true,
                 createMissingModuleMrcs = true,
+                lastGeneratedBackupDir = "/storage/emulated/0/MIUI/backup/AllBackup/20261220_215500",
                 currentSystemLocale = "vi-VN,en-US",
                 savedPreviousLocale = "zh-CN",
                 lastPatchReport = patchReport.copy(localeApplied = true),

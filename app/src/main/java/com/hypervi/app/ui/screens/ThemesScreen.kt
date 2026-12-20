@@ -97,6 +97,8 @@ fun ThemesScreen(
     onOpenStockThemeStore: () -> Unit = {},
     onExportStockMtz: () -> Unit = {},
     onPatchLatestBak: () -> Unit = {},
+    onCreateVietsubBackupAndMtz: () -> Unit = {},
+    onCleanupGeneratedBackup: () -> Unit = {},
     onOpenMiuiBackup: () -> Unit = {},
     onPickBakToConvert: () -> Unit,
     onPickMtzToTranslate: () -> Unit = {},
@@ -176,13 +178,16 @@ fun ThemesScreen(
                 isInstallingStock = state.isInstallingStockTheme,
                 isExportingMtz = state.isExportingStockMtz,
                 isPatchingBak = state.isPatchingBak,
+                isCleaningBackup = state.isCleaningBackup,
+                lastGeneratedBackupDir = state.lastGeneratedBackupDir,
                 onRunOneTap = {
                     if (state.hasPrivilegedChannel) onRunOneTapSetup() else onOpenAdbPairing()
                 },
                 onInstallStock = { onInstallStockTheme(true) },
                 onOpenStockStore = onOpenStockThemeStore,
                 onExportMtz = onExportStockMtz,
-                onPatchLatestBak = onPatchLatestBak,
+                onCreateVietsubBackupAndMtz = if (onCreateVietsubBackupAndMtz != {}) onCreateVietsubBackupAndMtz else onPatchLatestBak,
+                onCleanupGeneratedBackup = onCleanupGeneratedBackup,
                 onOpenMiuiBackup = onOpenMiuiBackup
             )
         }
@@ -379,15 +384,18 @@ private fun OneTapFullVietsubPanel(
     isInstallingStock: Boolean,
     isExportingMtz: Boolean,
     isPatchingBak: Boolean = false,
+    isCleaningBackup: Boolean = false,
+    lastGeneratedBackupDir: String? = null,
     onRunOneTap: () -> Unit,
     onInstallStock: () -> Unit,
     onOpenStockStore: () -> Unit = {},
     onExportMtz: () -> Unit,
-    onPatchLatestBak: () -> Unit = {},
+    onCreateVietsubBackupAndMtz: () -> Unit = {},
+    onCleanupGeneratedBackup: () -> Unit = {},
     onOpenMiuiBackup: () -> Unit = {}
 ) {
     val liquid = LocalLiquidPalette.current
-    val busy = progress.isRunning || isInstallingStock || isExportingMtz || isPatchingBak
+    val busy = progress.isRunning || isInstallingStock || isExportingMtz || isPatchingBak || isCleaningBackup
     val rawTarget = (progress.currentStep.toFloat() / progress.totalSteps.coerceAtLeast(1)).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = if (progress.isRunning) rawTarget else 0f,
@@ -513,7 +521,7 @@ private fun OneTapFullVietsubPanel(
                     verticalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceXs)
                 ) {
                     Text(
-                        text = "Nếu Chủ đề Gốc chưa hiện trong My Themes, bấm Nhập (Import) → chọn Download/HyperVN_Vietsub/HyperVN_Stock_Vietsub.mtz. Nếu bị chặn 'server is down', dùng cách Vá sao lưu .bak bên dưới.",
+                        text = "Nếu Chủ đề Gốc chưa hiện trong My Themes, bấm Nhập (Import) → chọn Download/HyperVN_Stock_Vietsub.mtz. Nếu bị lỗi không thể kết nối máy chủ, dùng quy trình 3 bước Tạo Backup bên dưới.",
                         style = MaterialTheme.typography.bodySmall,
                         color = liquid.successOnSurfaceMuted
                     )
@@ -596,7 +604,7 @@ private fun OneTapFullVietsubPanel(
             HorizontalDivider(color = liquid.dividerColor)
 
             Text(
-                text = "Vượt lỗi 'server is down' (HyperOS CN): Tạo sao lưu cục bộ mỗi ứng dụng Chủ đề (Themes) → bấm Vá .bak → Khôi phục lại.",
+                text = "Vượt lỗi không thể kết nối máy chủ: Tạo sao lưu Chủ đề → Tạo Backup Việt hóa + .mtz → Khôi phục bản mới nhất → Xóa backup giữ theme.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -610,19 +618,19 @@ private fun OneTapFullVietsubPanel(
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Mở Sao lưu", style = MaterialTheme.typography.labelLarge)
+                        Text("1. Mở Sao lưu", style = MaterialTheme.typography.labelLarge)
                     }
                     LiquidGlassButton(
-                        onClick = onPatchLatestBak,
+                        onClick = onCreateVietsubBackupAndMtz,
                         enabled = !busy && moduleCount > 0,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (isPatchingBak) {
                             CircularProgressIndicator(modifier = Modifier.size(HyperViTokens.IconSizeSmall), strokeWidth = 2.dp)
                             Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
-                            Text("Đang vá .bak...", style = MaterialTheme.typography.labelLarge)
+                            Text("Đang tạo backup...", style = MaterialTheme.typography.labelLarge)
                         } else {
-                            Text("Vá .bak mới nhất", style = MaterialTheme.typography.labelLarge)
+                            Text("2. Tạo Backup + .mtz", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -636,20 +644,41 @@ private fun OneTapFullVietsubPanel(
                         enabled = !busy,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Mở Sao lưu", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text("1. Mở Sao lưu", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                     LiquidGlassButton(
-                        onClick = onPatchLatestBak,
+                        onClick = onCreateVietsubBackupAndMtz,
                         enabled = !busy && moduleCount > 0,
                         modifier = Modifier.weight(1f)
                     ) {
                         if (isPatchingBak) {
                             CircularProgressIndicator(modifier = Modifier.size(HyperViTokens.IconSizeSmall), strokeWidth = 2.dp)
                             Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
-                            Text("Đang vá .bak...", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("Đang tạo...", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         } else {
-                            Text("Vá .bak mới nhất", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("2. Tạo Backup + .mtz", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
+                    }
+                }
+            }
+            if (!lastGeneratedBackupDir.isNullOrBlank()) {
+                val folderName = lastGeneratedBackupDir.replace('\\', '/').trimEnd('/').substringAfterLast('/')
+                Text(
+                    text = "Đã tạo bản sao lưu mới: $folderName (file .mtz đã lưu tại Download/HyperVN_Stock_Vietsub.mtz)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LiquidGlassButton(
+                    onClick = onCleanupGeneratedBackup,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isCleaningBackup) {
+                        CircularProgressIndicator(modifier = Modifier.size(HyperViTokens.IconSizeSmall), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
+                        Text("Đang dọn backup...", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    } else {
+                        Text("3. Xóa backup tạm & Giữ theme", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
             }

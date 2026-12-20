@@ -272,6 +272,85 @@ class BakArchivePatcherTest {
         }
     }
 
+    @Test
+    fun supportsZlibCompressedAndroidBackupRoundTrip() {
+        val abHeader = "MIUI BACKUP\n2\ncom.android.thememanager\nANDROID BACKUP\n5\n1\nnone\n".toByteArray(StandardCharsets.US_ASCII)
+        val origSettingsMrc = buildSampleMrc("<MIUI_Theme_Values><color name=\"accent\">#FF00AAFF</color></MIUI_Theme_Values>")
+        val tarOut = ByteArrayOutputStream()
+        writeTarEntry(tarOut, "apps/com.android.thememanager/ef/MIUI/theme/.data/content/com.android.settings/zlib-1.mrc", origSettingsMrc)
+        tarOut.write(ByteArray(1024))
+
+        val bakOut = ByteArrayOutputStream()
+        bakOut.write(abHeader)
+        java.util.zip.DeflaterOutputStream(bakOut).use { def ->
+            def.write(tarOut.toByteArray())
+        }
+
+        val src = File.createTempFile("hypervn_zlib_src_", ".bak")
+        val dst = File.createTempFile("hypervn_zlib_dst_", ".bak")
+        val outMtz = File.createTempFile("hypervn_zlib_mtz_", ".mtz")
+        try {
+            src.writeBytes(bakOut.toByteArray())
+            val res = BakArchivePatcher.patchBakFile(src, dst, listOf(settingsPack))
+            assertEquals(1, res.patchedMrcEntries)
+            assertEquals(2, res.systemStringsInjected)
+
+            val conv = BakToMtzConverter.convert(dst, outMtz)
+            assertEquals(1, conv.extractedModules)
+        } finally {
+            src.delete()
+            dst.delete()
+            outMtz.delete()
+        }
+    }
+
+    @Test
+    fun addStandaloneThemePreservesStoreEntriesAndIsIdempotent() {
+        val headerPrefix = "MIUI BACKUP\nversion=3\n\u0000\u0000".toByteArray(StandardCharsets.US_ASCII)
+        val storeRights = "STORE_DRM_RIGHTS_BYTE_EXACT_123".toByteArray(StandardCharsets.UTF_8)
+        val storeMrc = buildSampleMrc("<Lockscreen></Lockscreen>")
+        val tarOut = ByteArrayOutputStream()
+        tarOut.write(headerPrefix)
+        writeTarEntry(tarOut, "apps/com.android.thememanager/ef/MIUI/theme/.data/rights/theme/store-1.mra", storeRights)
+        writeTarEntry(tarOut, "apps/com.android.thememanager/ef/MIUI/theme/.data/content/lockstyle/store-lock.mrc", storeMrc)
+        tarOut.write(ByteArray(1024))
+
+        val bundle = StockVietsubThemeBuilder.buildDataBundle(
+            modules = listOf(settingsPack),
+            profile = null,
+            includeDarkMode = true
+        )
+
+        val src = File.createTempFile("hypervn_standalone_src_", ".bak")
+        val dst1 = File.createTempFile("hypervn_standalone_dst1_", ".bak")
+        val dst2 = File.createTempFile("hypervn_standalone_dst2_", ".bak")
+        val workDir = kotlin.io.path.createTempDirectory("hypervn_work_").toFile()
+        try {
+            src.writeBytes(tarOut.toByteArray())
+            val out1 = BakArchivePatcher.addStandaloneThemeToBakFile(src, dst1, bundle, workDir, dbPatcher = null)
+            assertEquals(1, out1.modulesAdded)
+            assertFalse(out1.wasZlibCompressed)
+
+            // Re-running on dst1 must remain idempotent (no duplicate theme entries)
+            BakArchivePatcher.addStandaloneThemeToBakFile(dst1, dst2, bundle, workDir, dbPatcher = null)
+            val entries = readAllTarEntries(dst2.readBytes(), headerPrefix.size)
+            val paths = entries.map { it.first }
+            assertEquals(paths.size, paths.toSet().size)
+
+            val map = entries.associate { it.first to it.second }
+            assertEquals("STORE_DRM_RIGHTS_BYTE_EXACT_123", map["apps/com.android.thememanager/ef/MIUI/theme/.data/rights/theme/store-1.mra"]!!.toString(StandardCharsets.UTF_8))
+            assertTrue(map.containsKey("apps/com.android.thememanager/ef/MIUI/theme/.data/meta/theme/${bundle.localId}.mrm"))
+            val settingsSub = bundle.subModules.first()
+            assertTrue(map.containsKey("apps/com.android.thememanager/ef/MIUI/theme/.data/content/com.android.settings/${settingsSub.subLocalId}.mrc"))
+            assertTrue(map.containsKey("apps/com.android.thememanager/ef/MIUI/theme/.data/meta/com.android.settings/${settingsSub.subLocalId}.mrm"))
+        } finally {
+            src.delete()
+            dst1.delete()
+            dst2.delete()
+            workDir.deleteRecursively()
+        }
+    }
+
     private fun readAllTarEntries(bakBytes: ByteArray, tarStart: Int): List<Pair<String, ByteArray>> {
         val result = mutableListOf<Pair<String, ByteArray>>()
         val input = ByteArrayInputStream(bakBytes, tarStart, bakBytes.size - tarStart)

@@ -96,6 +96,8 @@ data class HyperViUiState(
     val isInstallingStockTheme: Boolean = false,
     val isExportingStockMtz: Boolean = false,
     val isPatchingBak: Boolean = false,
+    val isCleaningBackup: Boolean = false,
+    val lastGeneratedBackupDir: String? = null,
     val lastPatchReport: PatchReport? = null,
     val backups: List<BackupRecord> = emptyList(),
     val antiReset: AntiResetState = AntiResetState(),
@@ -165,7 +167,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             createMissingModuleMrcs = prefs.getCreateMissingModules(),
             translateMamlAndMetadata = prefs.getTranslateMamlAndMeta(),
             useOnlineTranslate = prefs.getUseOnlineTranslate(),
-            fixedNotifPackages = prefs.getFixedNotifPackages()
+            fixedNotifPackages = prefs.getFixedNotifPackages(),
+            lastGeneratedBackupDir = prefs.getLastGeneratedBackupDir()
         )
     )
     val uiState: StateFlow<HyperViUiState> = _uiState.asStateFlow()
@@ -1427,6 +1430,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openMiuiBackupApp() { if (!themeRepo.openMiuiBackupAndRestore()) { emitMessage("Hãy mở Cài đặt → Giới thiệu điện thoại → Sao lưu & khôi phục → Thiết bị di động.", severity = ToastSeverity.INFO) } }
+
+    fun createVietsubBackupAndExportMtz() {
+        val currentState = _uiState.value
+        val modules = currentState.enabledModules
+        if (modules.isEmpty()) {
+            emitMessage("Cần bật ít nhất một module trong tab Gói.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPatchingBak = true) }
+            val unlocked = if (currentState.hasPrivilegedChannel && currentState.antiReset.themeStoreRestricted) {
+                antiResetController.setThemeManagerRestricted(false).success
+            } else false
+            val res = themeRepo.createStandaloneVietsubBackupAndExportMtz(
+                modules = modules,
+                profile = currentState.activeProfile,
+                includeDarkMode = currentState.includeDarkModeXml
+            )
+            res.onSuccess { rep ->
+                prefs.setLastGeneratedBackupDir(rep.newBackupDirPath)
+                _uiState.update { s ->
+                    s.copy(
+                        isPatchingBak = false,
+                        lastGeneratedBackupDir = rep.newBackupDirPath,
+                        antiReset = if (unlocked) s.antiReset.copy(themeStoreRestricted = false) else s.antiReset,
+                        lastPatchReport = PatchReport(
+                            themeId = com.hypervi.app.engine.StockVietsubThemeBuilder.STOCK_LOCAL_ID,
+                            themeTitle = com.hypervi.app.engine.StockVietsubThemeBuilder.STOCK_TITLE_VI,
+                            patchedModules = rep.moduleCount,
+                            createdModules = rep.moduleCount,
+                            totalStringsInjected = rep.totalStrings,
+                            totalStringsUpdated = 0,
+                            skippedKeys = emptyList(),
+                            preservedElements = 0,
+                            backupPath = rep.newBackupDirPath,
+                            darkModePatched = currentState.includeDarkModeXml
+                        )
+                    )
+                }
+                val dbNote = if (rep.dbRowsInserted > 0) " · DB +${rep.dbRowsInserted} dòng (${rep.dbTablesUpdated} bảng)" else ""
+                val compNote = if (rep.wasZlibCompressed) " · nén zlib" else ""
+                val msg = "Đã tạo bản sao lưu mới '${rep.newBackupFolderName}' (thêm Chủ đề Việt hóa ${rep.moduleCount} app) & xuất ${rep.mtzFile.name} ra Download. Chọn Khôi phục bản mới nhất trên cùng."
+                appendLog(
+                    category = "Tạo Backup Global",
+                    message = "$msg$dbNote$compNote",
+                    command = "${rep.bakPath} | ${rep.mtzFile.absolutePath}",
+                    severity = LogSeverity.SUCCESS
+                )
+                emitMessage(msg)
+                themeRepo.openMiuiBackupAndRestore()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isPatchingBak = false) }
+                val msg = err.message ?: "Không thể tạo bản sao lưu chủ đề Việt hóa"
+                appendLog("Tạo Backup Global", msg, severity = LogSeverity.ERROR)
+                emitMessage(msg, isError = true)
+            }
+        }
+    }
+
+    fun cleanupGeneratedBackupAndKeepTheme() {
+        val currentState = _uiState.value
+        val targetDir = currentState.lastGeneratedBackupDir
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCleaningBackup = true) }
+            var deletedOk = true
+            if (!targetDir.isNullOrBlank()) {
+                deletedOk = themeRepo.deleteGeneratedBackupFolder(targetDir).getOrDefault(false)
+            }
+            var lockApplied = currentState.antiReset.themeStoreRestricted
+            if (currentState.hasPrivilegedChannel) {
+                val lockRep = antiResetController.setThemeManagerRestricted(true)
+                if (lockRep.success) lockApplied = true
+            }
+            prefs.setLastGeneratedBackupDir(null)
+            _uiState.update { s ->
+                s.copy(
+                    isCleaningBackup = false,
+                    lastGeneratedBackupDir = null,
+                    antiReset = s.antiReset.copy(themeStoreRestricted = lockApplied)
+                )
+            }
+            val msg = if (deletedOk) {
+                "Đã xóa gói sao lưu tạm, giữ nguyên chủ đề Việt hóa và bật khóa chống đặt lại (file .mtz vẫn lưu trong Download)."
+            } else {
+                "Đã bật khóa chống đặt lại giữ chủ đề Việt hóa. Không xóa được thư mục tạm, bạn có thể xóa thủ công trong MIUI/backup/AllBackup."
+            }
+            appendLog(
+                category = "Giữ theme & Dọn backup",
+                message = msg,
+                command = targetDir ?: "lock-only",
+                severity = if (deletedOk) LogSeverity.SUCCESS else LogSeverity.WARNING
+            )
+            emitMessage(msg, isError = false, severity = if (deletedOk) ToastSeverity.SUCCESS else ToastSeverity.INFO)
+        }
+    }
 
     fun patchLatestThemeBackupBak() {
         val currentState = _uiState.value

@@ -352,6 +352,33 @@ class FileAccessBridge(private val context: Context) {
         }
     }
 
+    suspend fun deleteDirectoryRecursive(dirPath: String): Boolean = withContext(Dispatchers.IO) {
+        val norm = dirPath.replace('\\', '/').trimEnd('/')
+        if (norm.contains("..") || norm.isEmpty()) return@withContext false
+        val extRoot = context.getExternalFilesDir(null)?.absolutePath?.replace('\\', '/')?.trimEnd('/')
+        val cacheRoot = context.cacheDir?.absolutePath?.replace('\\', '/')?.trimEnd('/')
+        val underAllBackup = norm.startsWith("/storage/emulated/0/MIUI/backup/AllBackup/") &&
+            norm.removePrefix("/storage/emulated/0/MIUI/backup/AllBackup/").isNotBlank()
+        val underAppExt = extRoot != null && norm.startsWith("$extRoot/")
+        val underAppCache = cacheRoot != null && norm.startsWith("$cacheRoot/")
+        if (!underAllBackup && !underAppExt && !underAppCache) return@withContext false
+
+        if (canUseDirectLocalIo(norm)) {
+            val localOk = runCatching {
+                val dir = File(norm)
+                !dir.exists() || dir.deleteRecursively()
+            }.getOrDefault(false)
+            if (localOk) return@withContext true
+        }
+        if (ensureEmbeddedAdbActiveIfPaired()) return@withContext embeddedAdb.deleteDirectoryRecursive(norm)
+        val svc = ensureBoundService()
+        if (svc != null) {
+            val raw = runCatching { svc.execShell("rm -rf ${EmbeddedAdbManager.shellQuote(norm)}") }.getOrElse { "EXIT=-1" }
+            return@withContext parseShellResult(raw).first == 0
+        }
+        false
+    }
+
     suspend fun tryAutoReconnectEmbeddedAdb(lastPort: Int? = null): Boolean = withContext(Dispatchers.IO) {
         val ok = runCatching {
             embeddedAdb.tryAutoReconnect(lastPort)

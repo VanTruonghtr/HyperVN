@@ -11,6 +11,7 @@ import com.hypervi.app.adb.EmbeddedAdbManager
 import com.hypervi.app.engine.BakArchivePatcher
 import com.hypervi.app.engine.BakToMtzConverter
 import com.hypervi.app.engine.MamlThemeTranslator
+import com.hypervi.app.engine.MiuiBackupDescriptBuilder
 import com.hypervi.app.engine.MrcArchivePatcher
 import com.hypervi.app.engine.MrmFileParser
 import com.hypervi.app.engine.OnlineZhViTranslator
@@ -141,6 +142,18 @@ class XiaomiThemeRepository(
         val systemStringsInjected: Int,
         val mamlStringsTranslated: Int,
         val descriptXmlUpdated: Boolean = false
+    )
+
+    data class GlobalBackupBuildReport(
+        val newBackupDirPath: String,
+        val newBackupFolderName: String,
+        val bakPath: String,
+        val mtzFile: File,
+        val moduleCount: Int,
+        val totalStrings: Int,
+        val dbTablesUpdated: Int,
+        val dbRowsInserted: Int,
+        val wasZlibCompressed: Boolean
     )
 
     suspend fun resolveDataRoot(): String? = withContext(Dispatchers.IO) {
@@ -919,6 +932,141 @@ class XiaomiThemeRepository(
         return bridge.writeFileAtomic(descriptPath, patchedText.toByteArray(StandardCharsets.UTF_8))
     }
 
+    suspend fun createStandaloneVietsubBackupAndExportMtz(
+        modules: List<LocalizationModulePack>,
+        profile: LocalizationProfile?,
+        includeDarkMode: Boolean = true
+    ): Result<GlobalBackupBuildReport> = withContext(Dispatchers.IO) {
+        runCatching {
+            val origBakPath = findLatestThemeBackupBak()
+                ?: throw IllegalStateException(
+                    "Chưa tìm thấy bản sao lưu Chủ đề gốc trong MIUI/backup/AllBackup/. " +
+                        "Hãy bấm '1. Mở Sao lưu' → Thiết bị di động → Dữ liệu ứng dụng hệ thống khác → chọn mỗi Chủ đề (Themes) → Sao lưu trước."
+                )
+
+            val stockBundle = StockVietsubThemeBuilder.buildDataBundle(
+                modules = modules,
+                profile = profile,
+                includeDarkMode = includeDarkMode
+            )
+
+            val stamp = System.currentTimeMillis()
+            val workDir = File(context.getExternalFilesDir(null) ?: context.cacheDir, "bak_build_$stamp").apply {
+                mkdirs()
+            }
+            val localOrig = File(workDir, "orig.bak")
+            val localOutBak = File(workDir, "new.bak")
+            val localOutDescript = File(workDir, "descript.xml")
+
+            try {
+                if (!bridge.pullFileToLocal(origBakPath, localOrig) || !localOrig.isFile || localOrig.length() == 0L) {
+                    throw IllegalStateException("Không đọc được tệp $origBakPath. Hãy kiểm tra kết nối ADB tích hợp hoặc Shizuku.")
+                }
+
+                val origBakFile = File(origBakPath)
+                val origBakFileName = origBakFile.name
+                val origParentDir = origBakFile.parent ?: "/storage/emulated/0/MIUI/backup/AllBackup/orig"
+                val origDescriptBytes = bridge.readFile("$origParentDir/descript.xml")
+                val origDescriptText = origDescriptBytes
+                    ?.takeIf { it.size in 1..(256 * 1024) }
+                    ?.toString(StandardCharsets.UTF_8)
+
+                val buildRes = BakArchivePatcher.addStandaloneThemeToBakFile(
+                    sourceBak = localOrig,
+                    destBak = localOutBak,
+                    stockBundle = stockBundle,
+                    workDir = workDir
+                )
+
+                var deviceCode = android.os.Build.DEVICE.orEmpty().ifBlank { "xiaomi" }
+                var miuiVersion = android.os.Build.VERSION.INCREMENTAL.orEmpty().ifBlank { "OS2.0.0.0" }
+                if (bridge.hasPrivilegedShell()) {
+                    val (_, propsOut) = bridge.execShell(
+                        "echo __DEV__=\$(getprop ro.product.device); " +
+                            "echo __OS__=\$(getprop ro.mi.os.version.name); " +
+                            "echo __INC__=\$(getprop ro.build.version.incremental)"
+                    )
+                    propsOut.lineSequence().forEach { line ->
+                        val t = line.trim()
+                        when {
+                            t.startsWith("__DEV__=") -> t.removePrefix("__DEV__=").trim().takeIf { it.isNotEmpty() }?.let { deviceCode = it }
+                            t.startsWith("__OS__=") -> t.removePrefix("__OS__=").trim().takeIf { it.isNotEmpty() }?.let { miuiVersion = it }
+                            t.startsWith("__INC__=") && miuiVersion == "OS2.0.0.0" -> {
+                                t.removePrefix("__INC__=").trim().takeIf { it.isNotEmpty() }?.let { miuiVersion = it }
+                            }
+                        }
+                    }
+                }
+
+                val fmt = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                val origFolderName = File(origParentDir).name
+                var newMillis = stamp
+                var newFolderName = fmt.format(java.util.Date(newMillis))
+                if (newFolderName == origFolderName) {
+                    newMillis += 1_000L
+                    newFolderName = fmt.format(java.util.Date(newMillis))
+                }
+
+                val newBackupDir = "/storage/emulated/0/MIUI/backup/AllBackup/$newFolderName"
+                val newBakRemotePath = "$newBackupDir/$origBakFileName"
+                val newDescriptRemotePath = "$newBackupDir/descript.xml"
+
+                val newDescriptXml = MiuiBackupDescriptBuilder.buildThemesOnlyDescriptXml(
+                    origDescriptXml = origDescriptText,
+                    bakFileName = origBakFileName,
+                    newBakSizeBytes = localOutBak.length(),
+                    newDateMillis = newMillis,
+                    deviceCode = deviceCode,
+                    miuiVersion = miuiVersion
+                )
+                localOutDescript.writeText(newDescriptXml, StandardCharsets.UTF_8)
+
+                if (!bridge.pushLocalFileAtomic(localOutBak, newBakRemotePath)) {
+                    throw IllegalStateException("Không ghi được bản sao lưu mới vào $newBakRemotePath. Hãy kiểm tra kết nối ADB tích hợp hoặc Shizuku.")
+                }
+                if (!bridge.pushLocalFileAtomic(localOutDescript, newDescriptRemotePath)) {
+                    throw IllegalStateException("Không ghi được descript.xml vào $newDescriptRemotePath.")
+                }
+
+                val mtzOutcome = exportStockVietsubMtz(
+                    modules = modules,
+                    profile = profile,
+                    includeDarkMode = includeDarkMode
+                ).getOrThrow()
+
+                GlobalBackupBuildReport(
+                    newBackupDirPath = newBackupDir,
+                    newBackupFolderName = newFolderName,
+                    bakPath = newBakRemotePath,
+                    mtzFile = mtzOutcome.outputFile,
+                    moduleCount = buildRes.modulesAdded,
+                    totalStrings = buildRes.totalStrings,
+                    dbTablesUpdated = buildRes.dbTablesUpdated,
+                    dbRowsInserted = buildRes.dbRowsInserted,
+                    wasZlibCompressed = buildRes.wasZlibCompressed
+                )
+            } finally {
+                runCatching { workDir.deleteRecursively() }
+            }
+        }
+    }
+
+    suspend fun deleteGeneratedBackupFolder(backupDirPath: String): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val norm = backupDirPath.replace('\\', '/').trimEnd('/')
+            val rootPrefix = "/storage/emulated/0/MIUI/backup/AllBackup/"
+            if (norm.contains("..") || !norm.startsWith(rootPrefix) || norm.removePrefix(rootPrefix).isBlank()) {
+                throw IllegalArgumentException("Đường dẫn sao lưu tạm không hợp lệ: $backupDirPath")
+            }
+            val deleted = bridge.deleteDirectoryRecursive(norm)
+            runCatching {
+                val origBackupDir = File(backupsRootDir, "bak_orig")
+                if (origBackupDir.isDirectory) origBackupDir.deleteRecursively()
+            }
+            deleted
+        }
+    }
+
     private fun notifyMediaScanner(file: File) {
         runCatching {
             MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
@@ -1182,21 +1330,39 @@ class XiaomiThemeRepository(
                 profile = profile,
                 includeDarkMode = includeDarkMode
             )
-            val publicDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "HyperVN_Vietsub"
-            )
-            val targetDir = if (publicDir.mkdirs() || publicDir.isDirectory) {
-                publicDir
-            } else {
-                File(context.getExternalFilesDir(null) ?: context.filesDir, "HyperVN_Vietsub").apply { mkdirs() }
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val directTarget = File(downloadsDir, StockVietsubThemeBuilder.STOCK_MTZ_FILENAME)
+            var savedFile: File? = null
+
+            // Primary target: /storage/emulated/0/Download/HyperVN_Stock_Vietsub.mtz directly
+            val wroteDirect = runCatching {
+                if (downloadsDir.mkdirs() || downloadsDir.isDirectory) {
+                    directTarget.writeBytes(mtz.mtzBytes)
+                    true
+                } else false
+            }.getOrDefault(false)
+
+            if (wroteDirect) {
+                savedFile = directTarget
+            } else if (bridge.hasPrivilegedShell()) {
+                val staged = File(context.getExternalFilesDir(null) ?: context.filesDir, StockVietsubThemeBuilder.STOCK_MTZ_FILENAME)
+                staged.writeBytes(mtz.mtzBytes)
+                val remotePath = "/storage/emulated/0/Download/${StockVietsubThemeBuilder.STOCK_MTZ_FILENAME}"
+                if (bridge.pushLocalFileAtomic(staged, remotePath)) {
+                    savedFile = File(remotePath)
+                }
             }
-            val outFile = File(targetDir, StockVietsubThemeBuilder.STOCK_MTZ_FILENAME)
-            outFile.writeBytes(mtz.mtzBytes)
-            notifyMediaScanner(outFile)
+
+            if (savedFile == null) {
+                val fallbackDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "Download").apply { mkdirs() }
+                val fallbackFile = File(fallbackDir, StockVietsubThemeBuilder.STOCK_MTZ_FILENAME)
+                fallbackFile.writeBytes(mtz.mtzBytes)
+                savedFile = fallbackFile
+            }
+            notifyMediaScanner(savedFile)
 
             StockMtzExportOutcome(
-                outputFile = outFile,
+                outputFile = savedFile,
                 moduleCount = mtz.moduleCount,
                 totalStrings = mtz.totalStrings
             )

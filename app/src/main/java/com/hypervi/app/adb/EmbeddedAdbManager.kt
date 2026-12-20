@@ -721,6 +721,21 @@ class EmbeddedAdbManager private constructor(
         return code == 0
     }
 
+    suspend fun deleteDirectoryRecursive(dirPath: String): Boolean {
+        val norm = dirPath.replace('\\', '/').trimEnd('/')
+        if (norm.contains("..") || norm.isEmpty()) return false
+        val extRoot = appContext.getExternalFilesDir(null)?.absolutePath?.replace('\\', '/')?.trimEnd('/')
+        val cacheRoot = appContext.cacheDir?.absolutePath?.replace('\\', '/')?.trimEnd('/')
+        val underAllBackup = norm.startsWith("/storage/emulated/0/MIUI/backup/AllBackup/") &&
+            norm.removePrefix("/storage/emulated/0/MIUI/backup/AllBackup/").isNotBlank()
+        val underAppExt = extRoot != null && norm.startsWith("$extRoot/")
+        val underAppCache = cacheRoot != null && norm.startsWith("$cacheRoot/")
+        if (!underAllBackup && !underAppExt && !underAppCache) return false
+
+        val (code, _) = execShell("rm -rf ${shellQuote(norm)}")
+        return code == 0
+    }
+
     suspend fun tryAutoReconnect(lastPort: Int? = null): Boolean = withContext(Dispatchers.IO) {
         if (isConnectedSafe()) return@withContext true
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return@withContext false

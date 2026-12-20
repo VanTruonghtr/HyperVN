@@ -84,6 +84,19 @@ class AppPreferencesStore(context: Context) {
     fun setAppIconStyle(style: AppIconStyle) =
         prefs.edit().putString(KEY_ICON_STYLE, style.name).apply()
 
+    fun getLastGeneratedBackupDir(): String? =
+        prefs.getString(KEY_LAST_GENERATED_BACKUP_DIR, null)?.takeIf { it.isNotBlank() }
+
+    fun setLastGeneratedBackupDir(path: String?) {
+        val editor = prefs.edit()
+        if (path.isNullOrBlank()) {
+            editor.remove(KEY_LAST_GENERATED_BACKUP_DIR)
+        } else {
+            editor.putString(KEY_LAST_GENERATED_BACKUP_DIR, path)
+        }
+        editor.apply()
+    }
+
     companion object {
         private const val KEY_PROFILE_ID = "selected_profile_id"
         private const val KEY_DISABLED_MODULES = "disabled_modules"
@@ -98,5 +111,6 @@ class AppPreferencesStore(context: Context) {
         private const val KEY_ADB_LAST_PORT = "adb_last_connect_port"
         private const val KEY_THEME_MODE = "app_theme_mode"
         private const val KEY_ICON_STYLE = "app_icon_style"
+        private const val KEY_LAST_GENERATED_BACKUP_DIR = "last_generated_backup_dir"
     }
 }

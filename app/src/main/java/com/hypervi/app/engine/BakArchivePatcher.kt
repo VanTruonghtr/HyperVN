@@ -11,6 +11,8 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
 import java.util.zip.ZipOutputStream
 
 /**
@@ -32,9 +34,27 @@ object BakArchivePatcher {
     private const val MAX_BAK_BYTES = 250L * 1024L * 1024L
     private const val MAX_HEADER_SCAN_BYTES = 65_536
     private const val MAX_PATCHABLE_MRC_BYTES = 32L * 1024L * 1024L
+    private const val MAX_DB_EXTRACT_BYTES = 32L * 1024L * 1024L
     private const val MAX_MRM_BYTES = 512L * 1024L
     private const val MAX_SUB_MRM_BUFFER_BYTES = 256L * 1024L
     private const val IO_BUF_SIZE = 64 * 1024
+    private const val DEFAULT_TAR_DATA_PREFIX = "apps/com.android.thememanager/ef/MIUI/theme/.data"
+
+    internal data class BakContainerInfo(
+        val prefixBytes: ByteArray,
+        val tarOffset: Int,
+        val isZlibCompressed: Boolean
+    )
+
+    data class StandaloneBakBuildOutcome(
+        val modulesAdded: Int,
+        val totalStrings: Int,
+        val dbTablesUpdated: Int,
+        val dbRowsInserted: Int,
+        val wasZlibCompressed: Boolean,
+        val totalTarEntriesPreserved: Int,
+        val dataPrefixUsed: String
+    )
 
     data class BakPatchOutcome(
         val patchedBytes: ByteArray = ByteArray(0),
@@ -89,21 +109,45 @@ object BakArchivePatcher {
         require(sourceBak.isFile) { "Không tìm thấy tệp sao lưu .bak nguồn" }
         require(sourceBak.length() <= MAX_BAK_BYTES) { "Tệp .bak vượt quá giới hạn an toàn 250 MB" }
 
-        val headProbe = readHeadBytes(sourceBak, MAX_HEADER_SCAN_BYTES)
-        val tarStart = locateTarStart(headProbe)
-
+        val container = detectBakContainer(sourceBak)
         destBak.parentFile?.mkdirs()
-        return BufferedOutputStream(destBak.outputStream(), IO_BUF_SIZE).use { out ->
-            patchStreaming(
-                openInput = { BufferedInputStream(sourceBak.inputStream(), IO_BUF_SIZE) },
-                tarStart = tarStart,
-                out = out,
-                systemPacks = systemPacks,
-                includeDarkMode = includeDarkMode,
-                mamlTranslator = mamlTranslator,
-                injectMissingModules = injectMissingModules,
-                returnBytes = false
-            )
+
+        if (!container.isZlibCompressed) {
+            return BufferedOutputStream(destBak.outputStream(), IO_BUF_SIZE).use { out ->
+                patchStreaming(
+                    openInput = { BufferedInputStream(sourceBak.inputStream(), IO_BUF_SIZE) },
+                    tarStart = container.tarOffset,
+                    out = out,
+                    systemPacks = systemPacks,
+                    includeDarkMode = includeDarkMode,
+                    mamlTranslator = mamlTranslator,
+                    injectMissingModules = injectMissingModules,
+                    returnBytes = false
+                )
+            }
+        }
+
+        val tmpRawTar = File.createTempFile("hypervn_inflated_", ".tar", destBak.parentFile)
+        val tmpPatchedTar = File.createTempFile("hypervn_patched_", ".tar", destBak.parentFile)
+        try {
+            inflateContainerToTar(sourceBak, container, tmpRawTar)
+            val outcome = BufferedOutputStream(tmpPatchedTar.outputStream(), IO_BUF_SIZE).use { out ->
+                patchStreaming(
+                    openInput = { BufferedInputStream(tmpRawTar.inputStream(), IO_BUF_SIZE) },
+                    tarStart = 0,
+                    out = out,
+                    systemPacks = systemPacks,
+                    includeDarkMode = includeDarkMode,
+                    mamlTranslator = mamlTranslator,
+                    injectMissingModules = injectMissingModules,
+                    returnBytes = false
+                )
+            }
+            deflateTarToContainer(tmpPatchedTar, container.prefixBytes, destBak)
+            return outcome
+        } finally {
+            runCatching { tmpRawTar.delete() }
+            runCatching { tmpPatchedTar.delete() }
         }
     }
 
@@ -115,21 +159,216 @@ object BakArchivePatcher {
         injectMissingModules: Boolean = true
     ): BakPatchOutcome {
         val probeLen = bakBytes.size.coerceAtMost(MAX_HEADER_SCAN_BYTES)
-        val headProbe = bakBytes.copyOfRange(0, probeLen)
-        val tarStart = locateTarStart(headProbe)
+        val container = detectBakContainer(bakBytes.copyOfRange(0, probeLen))
 
-        val out = ByteArrayOutputStream(bakBytes.size + 65536)
-        return patchStreaming(
-            openInput = { ByteArrayInputStream(bakBytes) },
-            tarStart = tarStart,
-            out = out,
+        if (!container.isZlibCompressed) {
+            val out = ByteArrayOutputStream(bakBytes.size + 65536)
+            return patchStreaming(
+                openInput = { ByteArrayInputStream(bakBytes) },
+                tarStart = container.tarOffset,
+                out = out,
+                systemPacks = systemPacks,
+                includeDarkMode = includeDarkMode,
+                mamlTranslator = mamlTranslator,
+                injectMissingModules = injectMissingModules,
+                returnBytes = true
+            ).copy(patchedBytes = out.toByteArray())
+        }
+
+        val rawTarBytes = InflaterInputStream(
+            ByteArrayInputStream(bakBytes, container.tarOffset, bakBytes.size - container.tarOffset)
+        ).use { it.readBytes() }
+        val patchedTarOut = ByteArrayOutputStream(rawTarBytes.size + 65536)
+        val outcome = patchStreaming(
+            openInput = { ByteArrayInputStream(rawTarBytes) },
+            tarStart = 0,
+            out = patchedTarOut,
             systemPacks = systemPacks,
             includeDarkMode = includeDarkMode,
             mamlTranslator = mamlTranslator,
             injectMissingModules = injectMissingModules,
             returnBytes = true
-        ).let { res ->
-            res.copy(patchedBytes = out.toByteArray())
+        )
+        val finalOut = ByteArrayOutputStream(container.prefixBytes.size + patchedTarOut.size())
+        finalOut.write(container.prefixBytes)
+        DeflaterOutputStream(finalOut).use { deflater ->
+            deflater.write(patchedTarOut.toByteArray())
+        }
+        return outcome.copy(patchedBytes = finalOut.toByteArray())
+    }
+
+    /**
+     * Clones a real Theme Manager `.bak` archive into a brand-new `.bak` containing all original
+     * entries untouched PLUS a standalone Global-safe Vietnamese theme under `.data/` and
+     * registered in `apps/com.android.thememanager/db/<name>.db` SQLite databases.
+     */
+    fun addStandaloneThemeToBakFile(
+        sourceBak: File,
+        destBak: File,
+        stockBundle: StockVietsubThemeBuilder.StockThemeBuildResult,
+        workDir: File,
+        dbPatcher: ((File, StockVietsubThemeBuilder.StockThemeBuildResult) -> ThemeBackupDbPatcher.DbPatchResult)? =
+            ThemeBackupDbPatcher::patchDatabaseFile
+    ): StandaloneBakBuildOutcome {
+        require(sourceBak.isFile) { "Không tìm thấy tệp sao lưu .bak nguồn" }
+        require(sourceBak.length() <= MAX_BAK_BYTES) { "Tệp .bak vượt quá giới hạn an toàn 250 MB" }
+        workDir.mkdirs()
+
+        val container = detectBakContainer(sourceBak)
+        val tmpRawTar = if (container.isZlibCompressed) File(workDir, "raw_${System.nanoTime()}.tar") else null
+        val tmpOutTar = if (container.isZlibCompressed) File(workDir, "out_${System.nanoTime()}.tar") else null
+        val dbStageDir = File(workDir, "db_stage_${System.nanoTime()}").apply { mkdirs() }
+
+        try {
+            val tarSourceFile = if (container.isZlibCompressed) {
+                inflateContainerToTar(sourceBak, container, tmpRawTar!!)
+                tmpRawTar
+            } else {
+                sourceBak
+            }
+            val tarSourceStart = if (container.isZlibCompressed) 0 else container.tarOffset
+
+            // Pass 1: detect .data prefix and extract apps/com.android.thememanager/db/*.db (+ -wal/-shm)
+            var dataPrefix: String? = null
+            val extractedDbEntries = LinkedHashMap<String, File>() // norm tar path -> staged local file
+            val companionPathsByDbPath = HashMap<String, MutableList<String>>()
+            val ioBuf = ByteArray(IO_BUF_SIZE)
+
+            BufferedInputStream(tarSourceFile.inputStream(), IO_BUF_SIZE).use { input ->
+                skipFully(input, tarSourceStart.toLong())
+                while (true) {
+                    val meta = readNextTarEntryMeta(input) ?: break
+                    val norm = normalizeTarPath(meta.fullName)
+                    if (dataPrefix == null) {
+                        val idx = norm.indexOf("/.data/")
+                        if (idx >= 0) dataPrefix = norm.substring(0, idx + "/.data".length)
+                        else if (norm.startsWith(".data/")) dataPrefix = ".data"
+                    }
+
+                    val isDbOrWal = isRegularFile(meta.typeFlag) &&
+                        !norm.contains("..") &&
+                        norm.contains("com.android.thememanager/db/") &&
+                        meta.size in 1L..MAX_DB_EXTRACT_BYTES &&
+                        (norm.endsWith(".db", ignoreCase = true) ||
+                            norm.endsWith(".db-wal", ignoreCase = true) ||
+                            norm.endsWith(".db-shm", ignoreCase = true))
+
+                    if (isDbOrWal) {
+                        val fileName = norm.substringAfterLast('/')
+                        val staged = File(dbStageDir, fileName)
+                        staged.outputStream().use { fos ->
+                            copyExact(input, fos, meta.size, ioBuf)
+                        }
+                        if (!skipPadding(input, meta.size)) break
+                        if (norm.endsWith(".db", ignoreCase = true)) {
+                            extractedDbEntries[norm] = staged
+                        } else {
+                            val baseDbPath = norm.removeSuffix("-wal").removeSuffix("-shm")
+                            companionPathsByDbPath.getOrPut(baseDbPath) { mutableListOf() }.add(norm)
+                        }
+                    } else {
+                        if (!skipEntryDataAndPadding(input, meta.size)) break
+                    }
+                }
+            }
+
+            // Patch extracted SQLite DBs in-place (with companion -wal folded via wal_checkpoint)
+            var dbTablesUpdated = 0
+            var dbRowsInserted = 0
+            val modifiedDbMap = HashMap<String, File>()
+            val skipStaleWalPaths = HashSet<String>()
+            if (dbPatcher != null) {
+                for ((normDbPath, stagedDb) in extractedDbEntries) {
+                    val res = runCatching { dbPatcher(stagedDb, stockBundle) }.getOrNull()
+                    if (res != null && res.modified && stagedDb.isFile) {
+                        modifiedDbMap[normDbPath] = stagedDb
+                        dbTablesUpdated += res.tablesUpdated
+                        dbRowsInserted += res.rowsInserted
+                        companionPathsByDbPath[normDbPath]?.let { skipStaleWalPaths.addAll(it) }
+                    }
+                }
+            }
+
+            val resolvedPrefix = dataPrefix ?: DEFAULT_TAR_DATA_PREFIX
+            val ownedIds = HashSet<String>().apply {
+                add(stockBundle.localId)
+                stockBundle.subModules.forEach { add(it.subLocalId) }
+            }
+
+            // Pass 2: stream original entries (preserving Store themes & rights/) + replace patched DBs + append Stock Vietsub theme
+            var preservedCount = 0
+            val targetOutFile = tmpOutTar ?: destBak
+            targetOutFile.parentFile?.mkdirs()
+
+            BufferedOutputStream(targetOutFile.outputStream(), IO_BUF_SIZE).use { out ->
+                BufferedInputStream(tarSourceFile.inputStream(), IO_BUF_SIZE).use { input ->
+                    if (!container.isZlibCompressed) {
+                        copyExact(input, out, tarSourceStart.toLong(), ioBuf)
+                    } else {
+                        skipFully(input, tarSourceStart.toLong())
+                    }
+
+                    while (true) {
+                        val meta = readNextTarEntryMeta(input) ?: break
+                        val norm = normalizeTarPath(meta.fullName)
+
+                        val isOwnedOldEntry = isRegularFile(meta.typeFlag) &&
+                            norm.contains(".data/") &&
+                            ownedIds.any { id -> norm.endsWith("/$id.mrm") || norm.endsWith("/$id.mrc") }
+
+                        if (isOwnedOldEntry || norm in skipStaleWalPaths) {
+                            if (!skipEntryDataAndPadding(input, meta.size)) break
+                            continue
+                        }
+
+                        val patchedDb = modifiedDbMap[norm]
+                        if (patchedDb != null) {
+                            if (!skipEntryDataAndPadding(input, meta.size)) break
+                            val dbBytes = patchedDb.readBytes()
+                            writePreservedEntry(out, meta, dbBytes, meta.size)
+                            preservedCount++
+                            continue
+                        }
+
+                        writeEntryPrefixHeaders(out, meta, meta.size)
+                        if (!copyExact(input, out, meta.size, ioBuf)) break
+                        writePadding(out, meta.size)
+                        if (!skipPadding(input, meta.size)) break
+                        preservedCount++
+                    }
+                }
+
+                // Append standalone Global-safe Vietnamese theme (.mrm + 20 .mrc + 20 sub-.mrm)
+                writeNewTarEntry(out, "$resolvedPrefix/meta/theme/${stockBundle.localId}.mrm", stockBundle.mrmJsonBytes)
+                preservedCount++
+                for (sub in stockBundle.subModules) {
+                    writeNewTarEntry(out, "$resolvedPrefix/content/${sub.resourceCode}/${sub.subLocalId}.mrc", sub.mrcBytes)
+                    preservedCount++
+                    writeNewTarEntry(out, "$resolvedPrefix/meta/${sub.resourceCode}/${sub.subLocalId}.mrm", sub.mrmJsonBytes)
+                    preservedCount++
+                }
+
+                out.write(ByteArray(TAR_BLOCK * 2))
+                out.flush()
+            }
+
+            if (container.isZlibCompressed) {
+                deflateTarToContainer(tmpOutTar!!, container.prefixBytes, destBak)
+            }
+
+            return StandaloneBakBuildOutcome(
+                modulesAdded = stockBundle.subModules.size,
+                totalStrings = stockBundle.totalStrings,
+                dbTablesUpdated = dbTablesUpdated,
+                dbRowsInserted = dbRowsInserted,
+                wasZlibCompressed = container.isZlibCompressed,
+                totalTarEntriesPreserved = preservedCount,
+                dataPrefixUsed = resolvedPrefix
+            )
+        } finally {
+            runCatching { tmpRawTar?.delete() }
+            runCatching { tmpOutTar?.delete() }
+            runCatching { dbStageDir.deleteRecursively() }
         }
     }
 
@@ -462,7 +701,12 @@ object BakArchivePatcher {
         )
     }
 
-    internal fun locateTarStart(headBytes: ByteArray): Int {
+    internal fun detectBakContainer(file: File): BakContainerInfo {
+        return detectBakContainer(readHeadBytes(file, MAX_HEADER_SCAN_BYTES))
+    }
+
+    internal fun detectBakContainer(headBytes: ByteArray): BakContainerInfo {
+        // 1. Try uncompressed TAR (checksum-verified ustar header)
         var searchFrom = 0
         while (searchFrom <= headBytes.size - USTAR_MAGIC.size) {
             val magicIdx = indexOf(headBytes, USTAR_MAGIC, searchFrom)
@@ -470,10 +714,49 @@ object BakArchivePatcher {
             if (magicIdx >= 257) {
                 val candidateStart = magicIdx - 257
                 if (candidateStart + TAR_BLOCK <= headBytes.size && isValidTarHeaderChecksum(headBytes, candidateStart)) {
-                    return candidateStart
+                    return BakContainerInfo(
+                        prefixBytes = headBytes.copyOfRange(0, candidateStart),
+                        tarOffset = candidateStart,
+                        isZlibCompressed = false
+                    )
                 }
             }
             searchFrom = magicIdx + 1
+        }
+
+        // 2. Try ANDROID BACKUP header (version / compression / encryption)
+        val androidBackupMagic = "ANDROID BACKUP".toByteArray(StandardCharsets.US_ASCII)
+        val abIdx = indexOf(headBytes, androidBackupMagic, 0)
+        if (abIdx in 0..4096) {
+            val line0End = indexOfNewline(headBytes, abIdx)
+            val verLine = if (line0End >= 0) readHeaderLine(headBytes, line0End + 1) else null
+            val compLine = verLine?.let { readHeaderLine(headBytes, it.second) }
+            val encLine = compLine?.let { readHeaderLine(headBytes, it.second) }
+            if (compLine != null && encLine != null) {
+                val compression = compLine.first.trim()
+                val encryption = encLine.first.trim()
+                if (!encryption.equals("none", ignoreCase = true)) {
+                    throw IllegalArgumentException(
+                        "Tệp .bak đang bật mật khẩu mã hóa ($encryption). " +
+                            "Hãy tắt mật khẩu sao lưu cục bộ trong Cài đặt → Sao lưu & khôi phục rồi sao lưu lại ứng dụng Chủ đề."
+                    )
+                }
+                val payloadOffset = encLine.second
+                if (compression == "1") {
+                    return BakContainerInfo(
+                        prefixBytes = headBytes.copyOfRange(0, payloadOffset),
+                        tarOffset = payloadOffset,
+                        isZlibCompressed = true
+                    )
+                }
+                if (compression == "0" && payloadOffset + TAR_BLOCK <= headBytes.size && isValidTarHeaderChecksum(headBytes, payloadOffset)) {
+                    return BakContainerInfo(
+                        prefixBytes = headBytes.copyOfRange(0, payloadOffset),
+                        tarOffset = payloadOffset,
+                        isZlibCompressed = false
+                    )
+                }
+            }
         }
 
         if (headBytes.size >= 2) {
@@ -491,6 +774,61 @@ object BakArchivePatcher {
             }
         }
         throw IllegalArgumentException("Tệp không đúng định dạng MIUI Backup (.bak) dạng TAR chuẩn.")
+    }
+
+    internal fun locateTarStart(headBytes: ByteArray): Int {
+        val info = detectBakContainer(headBytes)
+        return info.tarOffset
+    }
+
+    private fun inflateContainerToTar(sourceBak: File, container: BakContainerInfo, outTar: File) {
+        val buf = ByteArray(IO_BUF_SIZE)
+        BufferedInputStream(sourceBak.inputStream(), IO_BUF_SIZE).use { rawIn ->
+            skipFully(rawIn, container.tarOffset.toLong())
+            InflaterInputStream(rawIn, java.util.zip.Inflater(), IO_BUF_SIZE).use { inflater ->
+                BufferedOutputStream(outTar.outputStream(), IO_BUF_SIZE).use { out ->
+                    while (true) {
+                        val r = inflater.read(buf)
+                        if (r <= 0) break
+                        out.write(buf, 0, r)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun deflateTarToContainer(rawTar: File, prefixBytes: ByteArray, destBak: File) {
+        val buf = ByteArray(IO_BUF_SIZE)
+        destBak.parentFile?.mkdirs()
+        BufferedOutputStream(destBak.outputStream(), IO_BUF_SIZE).use { rawOut ->
+            rawOut.write(prefixBytes)
+            DeflaterOutputStream(rawOut, java.util.zip.Deflater(), IO_BUF_SIZE).use { deflater ->
+                BufferedInputStream(rawTar.inputStream(), IO_BUF_SIZE).use { input ->
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        deflater.write(buf, 0, r)
+                    }
+                }
+                deflater.finish()
+            }
+            rawOut.flush()
+        }
+    }
+
+    private fun indexOfNewline(bytes: ByteArray, from: Int): Int {
+        for (i in from until bytes.size) {
+            if (bytes[i] == '\n'.code.toByte()) return i
+        }
+        return -1
+    }
+
+    private fun readHeaderLine(bytes: ByteArray, start: Int): Pair<String, Int>? {
+        if (start >= bytes.size) return null
+        val nl = indexOfNewline(bytes, start)
+        if (nl < 0) return null
+        val line = String(bytes, start, nl - start, StandardCharsets.US_ASCII).trimEnd('\r')
+        return line to (nl + 1)
     }
 
     internal fun readNextTarEntryMeta(input: InputStream): TarMeta? {

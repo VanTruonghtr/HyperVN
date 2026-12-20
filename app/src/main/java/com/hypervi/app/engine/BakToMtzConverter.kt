@@ -37,21 +37,20 @@ object BakToMtzConverter {
         require(bakFile.isFile) { "Không tìm thấy tệp .bak nguồn" }
         require(bakFile.length() <= MAX_BAK_BYTES) { "Tệp .bak vượt quá giới hạn an toàn 250 MB" }
 
-        val probeLen = bakFile.length().coerceAtMost(MAX_HEADER_SCAN_BYTES.toLong()).toInt()
-        val headProbe = ByteArray(probeLen)
-        RandomAccessFile(bakFile, "r").use { raf ->
-            raf.readFully(headProbe)
-        }
-        val tarStart = BakArchivePatcher.locateTarStart(headProbe)
-
+        val container = BakArchivePatcher.detectBakContainer(bakFile)
         val slotEntries = LinkedHashMap<String, ByteArray>()
         var title = bakFile.nameWithoutExtension
 
-        BufferedInputStream(bakFile.inputStream(), 64 * 1024).use { input ->
-            var skip = tarStart.toLong()
+        BufferedInputStream(bakFile.inputStream(), 64 * 1024).use { rawIn ->
+            var skip = container.tarOffset.toLong()
             while (skip > 0L) {
-                val s = input.skip(skip)
-                if (s > 0L) skip -= s else if (input.read() < 0) break else skip--
+                val s = rawIn.skip(skip)
+                if (s > 0L) skip -= s else if (rawIn.read() < 0) break else skip--
+            }
+            val input = if (container.isZlibCompressed) {
+                java.util.zip.InflaterInputStream(rawIn)
+            } else {
+                rawIn
             }
 
             while (true) {
