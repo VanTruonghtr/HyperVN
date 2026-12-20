@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.hypervi.app.HyperViUiState
 import com.hypervi.app.data.XiaomiThemeRepository
 import com.hypervi.app.engine.StockVietsubThemeBuilder
+import com.hypervi.app.model.DeliveredThemeResult
 import com.hypervi.app.model.PatchReport
 import com.hypervi.app.model.QuickSetupProgress
 import com.hypervi.app.model.ShizukuStatus
@@ -98,6 +99,7 @@ fun ThemesScreen(
     onExportStockMtz: () -> Unit = {},
     onPatchLatestBak: () -> Unit = {},
     onCreateVietsubBackupAndMtz: () -> Unit = {},
+    onRepackLastThemeIntoBackup: () -> Unit = {},
     onCleanupGeneratedBackup: () -> Unit = {},
     onOpenMiuiBackup: () -> Unit = {},
     onPickBakToConvert: () -> Unit,
@@ -168,6 +170,20 @@ fun ThemesScreen(
             }
         }
 
+        state.lastDeliveredTheme?.let { delivered ->
+            item(key = "delivered_theme_guide") {
+                DeliveredThemeGuideCard(
+                    delivered = delivered,
+                    busy = state.quickSetup.isRunning || state.isPatchingThemeId != null || state.isPatchingBak || state.isCleaningBackup,
+                    isCleaning = state.isCleaningBackup,
+                    onOpenBackup = onOpenMiuiBackup,
+                    onOpenThemes = onOpenStockThemeStore,
+                    onRepackIntoBackup = onRepackLastThemeIntoBackup,
+                    onCleanupBackup = onCleanupGeneratedBackup
+                )
+            }
+        }
+
         item(key = "one_tap_full_vietsub") {
             OneTapFullVietsubPanel(
                 connected = state.hasPrivilegedChannel,
@@ -203,6 +219,7 @@ fun ThemesScreen(
                         state.isInstallingStockTheme ||
                         state.isExportingStockMtz ||
                         state.isPatchingBak ||
+                        state.isCleaningBackup ||
                         state.enabledModules.isEmpty(),
                     onTranslate = onTranslateActiveTheme
                 )
@@ -391,6 +408,7 @@ private fun OneTapFullVietsubPanel(
     onOpenStockStore: () -> Unit = {},
     onExportMtz: () -> Unit,
     onCreateVietsubBackupAndMtz: () -> Unit = {},
+    onRepackLastThemeIntoBackup: () -> Unit = {},
     onCleanupGeneratedBackup: () -> Unit = {},
     onOpenMiuiBackup: () -> Unit = {}
 ) {
@@ -737,7 +755,134 @@ private fun ActiveThemeQuickTranslateCard(
                     Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
                     Text("Đang dịch chủ đề...", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 } else {
-                    Text("Dịch chủ đề đang dùng", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text("Dịch & Đóng gói chủ đề đang dùng", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeliveredThemeGuideCard(
+    delivered: DeliveredThemeResult,
+    busy: Boolean,
+    isCleaning: Boolean,
+    onOpenBackup: () -> Unit,
+    onOpenThemes: () -> Unit,
+    onRepackIntoBackup: () -> Unit,
+    onCleanupBackup: () -> Unit
+) {
+    val liquid = LocalLiquidPalette.current
+    val stackActions = LocalDensity.current.fontScale >= 1.35f
+    val mamlNote = if (delivered.mamlStringsTranslated > 0) " · ${delivered.mamlStringsTranslated} MAML" else ""
+
+    LiquidGlassCard(tone = LiquidSurfaceTone.SUCCESS, animateSize = true) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = liquid.successTint,
+                    modifier = Modifier.size(HyperViTokens.IconSize)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Sẵn sàng nhập: ${delivered.themeTitle}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = liquid.successOnSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "File .mtz: Download/${delivered.mtzFileName} (${delivered.moduleCount} module · ${delivered.totalStrings} chuỗi$mamlNote)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = liquid.successOnSurfaceMuted
+                    )
+                }
+            }
+
+            if (delivered.backupFolderName != null) {
+                Text(
+                    text = "Đã đóng gói vào bản sao lưu mới ${delivered.backupFolderName}. Khôi phục ngược bản này sẽ thấy chủ đề Việt hóa ngay trong Chủ đề của tôi (không lỗi máy chủ).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = liquid.successOnSurfaceMuted
+                )
+                LiquidPrimaryButton(
+                    onClick = onOpenBackup,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Mở Sao lưu để Khôi phục ngay", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+                if (stackActions) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+                    ) {
+                        LiquidGlassButton(onClick = onOpenThemes, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text("Mở Chủ đề của tôi", style = MaterialTheme.typography.labelLarge)
+                        }
+                        LiquidGlassButton(onClick = onCleanupBackup, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (isCleaning) "Đang dọn..." else "Xóa backup & Giữ theme", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+                    ) {
+                        LiquidGlassButton(onClick = onOpenThemes, enabled = !busy, modifier = Modifier.weight(1f)) {
+                            Text("Mở Chủ đề", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                        LiquidGlassButton(onClick = onCleanupBackup, enabled = !busy, modifier = Modifier.weight(1f)) {
+                            Text(if (isCleaning) "Đang dọn..." else "Xóa backup & Giữ", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "Chưa có bản sao lưu gốc để chèn tự động. Bạn có thể mở Chủ đề → Nhập file trong Download, hoặc tạo 1 bản sao lưu Chủ đề rồi bấm Đóng gói vào Backup.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = liquid.successOnSurfaceMuted
+                )
+                LiquidPrimaryButton(
+                    onClick = onOpenThemes,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Mở Chủ đề để Nhập .mtz", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+                if (stackActions) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+                    ) {
+                        LiquidGlassButton(onClick = onOpenBackup, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text("1. Mở Sao lưu", style = MaterialTheme.typography.labelLarge)
+                        }
+                        LiquidGlassButton(onClick = onRepackIntoBackup, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                            Text("2. Đóng gói vào Backup", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(HyperViTokens.SpaceSm)
+                    ) {
+                        LiquidGlassButton(onClick = onOpenBackup, enabled = !busy, modifier = Modifier.weight(1f)) {
+                            Text("1. Mở Sao lưu", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                        LiquidGlassButton(onClick = onRepackIntoBackup, enabled = !busy, modifier = Modifier.weight(1f)) {
+                            Text("2. Đóng gói Backup", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                    }
                 }
             }
         }
@@ -1213,7 +1358,7 @@ private fun ThemeWorkbenchItem(
                             Spacer(modifier = Modifier.width(HyperViTokens.SpaceXs))
                             Text("Đang xử lý", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         } else {
-                            Text("Việt hóa", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            Text("Dịch & Xuất", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                     }
                     LiquidGlassButton(

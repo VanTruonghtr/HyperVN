@@ -4,7 +4,9 @@ import com.hypervi.app.model.LocalizationModulePack
 import com.hypervi.app.model.LocalizationProfile
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
@@ -29,8 +31,32 @@ object StockVietsubThemeBuilder {
     const val STOCK_LOCAL_ID = "hypervn_stock_vietsub_v1"
     const val STOCK_TITLE_VI = "HyperVN — Việt hóa Gốc HyperOS"
     const val STOCK_AUTHOR = "htr / HyperVN"
-    const val STOCK_VERSION = "2.8.5"
+    const val STOCK_VERSION = "2.9.0"
     const val STOCK_MTZ_FILENAME = "HyperVN_Stock_Vietsub.mtz"
+
+    data class StagedSubModule(
+        val resourceCode: String,
+        val subLocalId: String,
+        val mrcFile: File,
+        val mrmFile: File,
+        val mrcSize: Long,
+        val mrcSha1: String
+    )
+
+    data class StagedThemeBundle(
+        val localId: String,
+        val title: String,
+        val author: String,
+        val version: String,
+        val uiVersion: Int,
+        val adapterVersion: String,
+        val mrmFile: File,
+        val mrmSha1: String,
+        val totalMrcSize: Long,
+        val totalStrings: Int,
+        val mamlStringsTranslated: Int = 0,
+        val subModules: List<StagedSubModule>
+    )
 
     data class BuiltSubModule(
         val resourceCode: String,
@@ -331,6 +357,83 @@ object StockVietsubThemeBuilder {
             totalStrings = totalStrings,
             darkModeIncluded = includeDarkMode
         )
+    }
+
+    fun writeStockBundleToStageDir(
+        bundle: StockThemeBuildResult,
+        stageDir: File,
+        uiVersion: Int = 16,
+        adapterVersion: String = "3.2"
+    ): StagedThemeBundle {
+        stageDir.mkdirs()
+        val mrmFile = File(stageDir, "${bundle.localId}.mrm")
+        mrmFile.writeBytes(bundle.mrmJsonBytes)
+        val stagedSubs = bundle.subModules.map { sub ->
+            val subDir = File(stageDir, sub.resourceCode).apply { mkdirs() }
+            val mrcFile = File(subDir, "${sub.subLocalId}.mrc")
+            val subMrmFile = File(subDir, "${sub.subLocalId}.mrm")
+            mrcFile.writeBytes(sub.mrcBytes)
+            subMrmFile.writeBytes(sub.mrmJsonBytes)
+            StagedSubModule(
+                resourceCode = sub.resourceCode,
+                subLocalId = sub.subLocalId,
+                mrcFile = mrcFile,
+                mrmFile = subMrmFile,
+                mrcSize = sub.mrcBytes.size.toLong(),
+                mrcSha1 = sha1Hex(sub.mrcBytes)
+            )
+        }
+        return StagedThemeBundle(
+            localId = bundle.localId,
+            title = bundle.title,
+            author = STOCK_AUTHOR,
+            version = STOCK_VERSION,
+            uiVersion = uiVersion,
+            adapterVersion = adapterVersion,
+            mrmFile = mrmFile,
+            mrmSha1 = sha1Hex(bundle.mrmJsonBytes),
+            totalMrcSize = stagedSubs.sumOf { it.mrcSize },
+            totalStrings = bundle.totalStrings,
+            mamlStringsTranslated = 0,
+            subModules = stagedSubs
+        )
+    }
+
+    fun buildMtzFileFromStagedBundle(staged: StagedThemeBundle, outMtzFile: File): File {
+        outMtzFile.parentFile?.mkdirs()
+        val descText = "Chủ đề Việt hóa (${staged.title}) — ${staged.subModules.size} thành phần (${staged.totalStrings} chuỗi tiếng Việt)."
+        val descXml = buildDescriptionXml(
+            title = staged.title,
+            author = staged.author,
+            version = staged.version,
+            uiVersion = staged.uiVersion,
+            adapterVersion = staged.adapterVersion,
+            description = descText
+        )
+        val buf = ByteArray(64 * 1024)
+        val writtenEntries = HashSet<String>()
+        ZipOutputStream(BufferedOutputStream(outMtzFile.outputStream(), 64 * 1024)).use { zos ->
+            zos.putNextEntry(ZipEntry("description.xml").apply { time = 0L })
+            zos.write(descXml.toByteArray(StandardCharsets.UTF_8))
+            zos.closeEntry()
+            writtenEntries.add("description.xml")
+
+            for (sub in staged.subModules) {
+                if (!sub.mrcFile.isFile) continue
+                val entryName = MrmFileParser.RESOURCE_CODE_TO_PACKAGE[sub.resourceCode] ?: sub.resourceCode
+                if (!writtenEntries.add(entryName)) continue
+                zos.putNextEntry(ZipEntry(entryName).apply { time = 0L })
+                sub.mrcFile.inputStream().use { input ->
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        zos.write(buf, 0, r)
+                    }
+                }
+                zos.closeEntry()
+            }
+        }
+        return outMtzFile
     }
 
     private fun localizedMap(value: String): JSONObject {

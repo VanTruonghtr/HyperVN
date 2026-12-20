@@ -26,6 +26,7 @@ import com.hypervi.app.model.AppIconStyle
 import com.hypervi.app.model.AppThemeMode
 import com.hypervi.app.model.BackupRecord
 import com.hypervi.app.model.BloatwareItem
+import com.hypervi.app.model.DeliveredThemeResult
 import com.hypervi.app.model.DeviceDiagnosticSnapshot
 import com.hypervi.app.model.DeviceHyperOsInfo
 import com.hypervi.app.model.GoogleComponentStatus
@@ -98,6 +99,7 @@ data class HyperViUiState(
     val isPatchingBak: Boolean = false,
     val isCleaningBackup: Boolean = false,
     val lastGeneratedBackupDir: String? = null,
+    val lastDeliveredTheme: DeliveredThemeResult? = null,
     val lastPatchReport: PatchReport? = null,
     val backups: List<BackupRecord> = emptyList(),
     val antiReset: AntiResetState = AntiResetState(),
@@ -1110,11 +1112,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun translateActiveTheme() {
         val currentState = _uiState.value
-        if (!currentState.hasPrivilegedChannel && currentState.shizukuStatus != ShizukuStatus.LOCAL_FALLBACK) {
-            emitMessage("Hãy kết nối máy (nhập 6 số) trước để dịch chủ đề đang áp dụng.", severity = ToastSeverity.INFO)
-            viewModelScope.launch { _events.send(UiEvent.OpenAdbPairing) }
-            return
-        }
         val activeTheme = XiaomiThemeRepository.findActiveTheme(currentState.themes)
         if (activeTheme == null) {
             emitMessage(
@@ -1123,77 +1120,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
-        val selectedModules = currentState.enabledModules
-        if (selectedModules.isEmpty()) {
-            emitMessage("Cần bật ít nhất một module trong tab Gói ngôn ngữ.", isError = true)
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(isPatchingThemeId = activeTheme.localId) }
-
-            var localeApplied = false
-            if (currentState.autoApplyVietnameseLocale && currentState.hasPrivilegedChannel) {
-                val (ok, msg) = themeRepo.setSystemLocaleVi()
-                localeApplied = ok
-                appendLog(
-                    category = "Ngôn ngữ hệ thống",
-                    message = msg,
-                    command = "settings put system system_locales vi-VN,en-US",
-                    severity = if (ok) LogSeverity.SUCCESS else LogSeverity.WARNING
-                )
-            }
-
-            val result = themeRepo.injectLocalization(
-                theme = activeTheme,
-                selectedModules = selectedModules,
-                includeDarkMode = currentState.includeDarkModeXml,
-                createMissingModules = currentState.createMissingModuleMrcs,
-                translateMamlAndMetadata = true,
-                useOnlineTranslate = currentState.useOnlineTranslate
-            )
-            result.onSuccess { rawReport ->
-                val unlocked = if (currentState.hasPrivilegedChannel && currentState.antiReset.themeStoreRestricted) {
-                    antiResetController.setThemeManagerRestricted(false).success
-                } else false
-                val report = rawReport.copy(localeApplied = localeApplied)
-                val (_, updatedThemes) = themeRepo.scanThemes(
-                    activeThemeId = currentState.deviceInfo.activeThemeId,
-                    deviceInfo = currentState.deviceInfo
-                )
-                val updatedBackups = themeRepo.listBackups()
-                val newLocale = if (currentState.hasPrivilegedChannel) themeRepo.getSystemLocales() else currentState.currentSystemLocale
-                _uiState.update { state ->
-                    state.copy(
-                        isPatchingThemeId = null,
-                        themes = updatedThemes,
-                        backups = updatedBackups,
-                        lastPatchReport = report,
-                        currentSystemLocale = newLocale,
-                        savedPreviousLocale = themeRepo.getSavedPreviousLocale(),
-                        antiReset = if (unlocked) state.antiReset.copy(themeStoreRestricted = false) else state.antiReset
-                    )
-                }
-                val mamlNote = if (report.mamlStringsTranslated > 0) ", ${report.mamlStringsTranslated} chuỗi MAML" else ""
-                val msg = "Đã Việt hóa chủ đề đang dùng '${report.themeTitle}' (+${report.totalStringsInjected} chuỗi$mamlNote). Mở Chủ đề để áp dụng lại."
-                appendLog(
-                    category = "Dịch chủ đề đang dùng",
-                    message = msg,
-                    command = "patch active ${activeTheme.localId} (${report.patchedModules} module)",
-                    severity = LogSeverity.SUCCESS
-                )
-                emitMessage(msg)
-            }.onFailure { err ->
-                _uiState.update { it.copy(isPatchingThemeId = null) }
-                appendLog("Dịch chủ đề đang dùng", err.message ?: "Lỗi dịch chủ đề đang áp dụng", severity = LogSeverity.ERROR)
-                emitMessage(err.message ?: "Không thể dịch chủ đề đang áp dụng", isError = true)
-            }
-        }
+        translateAndDeliverTheme(activeTheme)
     }
 
     fun injectVietnameseIntoTheme(theme: ThemeRecord) {
+        translateAndDeliverTheme(theme)
+    }
+
+    fun translateAndDeliverTheme(theme: ThemeRecord) {
         val currentState = _uiState.value
         if (!currentState.hasPrivilegedChannel && currentState.shizukuStatus != ShizukuStatus.LOCAL_FALLBACK) {
-            emitMessage("Hãy kết nối máy (nhập 6 số) trước để Việt hóa chủ đề.", severity = ToastSeverity.INFO)
+            emitMessage("Hãy kết nối máy (nhập 6 số) trước để dịch và đóng gói chủ đề.", severity = ToastSeverity.INFO)
             viewModelScope.launch { _events.send(UiEvent.OpenAdbPairing) }
             return
         }
@@ -1217,46 +1154,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            val result = themeRepo.injectLocalization(
-                theme = theme,
+            val unlocked = if (currentState.hasPrivilegedChannel && currentState.antiReset.themeStoreRestricted) {
+                antiResetController.setThemeManagerRestricted(false).success
+            } else false
+
+            val result = themeRepo.translateThemeToBackupAndMtz(
+                sourceTheme = theme,
                 selectedModules = selectedModules,
                 includeDarkMode = currentState.includeDarkModeXml,
                 createMissingModules = currentState.createMissingModuleMrcs,
-                translateMamlAndMetadata = currentState.translateMamlAndMetadata,
+                translateMamlAndMetadata = true,
                 useOnlineTranslate = currentState.useOnlineTranslate
             )
-            result.onSuccess { rawReport ->
-                val report = rawReport.copy(localeApplied = localeApplied)
-                val (_, updatedThemes) = themeRepo.scanThemes(
-                    activeThemeId = currentState.deviceInfo.activeThemeId,
-                    deviceInfo = currentState.deviceInfo
-                )
-                val updatedBackups = themeRepo.listBackups()
+            result.onSuccess { delivered ->
+                if (delivered.backupDirPath != null) {
+                    prefs.setLastGeneratedBackupDir(delivered.backupDirPath)
+                }
                 val newLocale = if (currentState.hasPrivilegedChannel) themeRepo.getSystemLocales() else currentState.currentSystemLocale
                 _uiState.update { state ->
                     state.copy(
                         isPatchingThemeId = null,
-                        themes = updatedThemes,
-                        backups = updatedBackups,
-                        lastPatchReport = report,
+                        lastDeliveredTheme = delivered,
+                        lastGeneratedBackupDir = delivered.backupDirPath ?: state.lastGeneratedBackupDir,
                         currentSystemLocale = newLocale,
-                        savedPreviousLocale = themeRepo.getSavedPreviousLocale()
+                        savedPreviousLocale = themeRepo.getSavedPreviousLocale(),
+                        antiReset = if (unlocked) state.antiReset.copy(themeStoreRestricted = false) else state.antiReset,
+                        lastPatchReport = PatchReport(
+                            themeId = delivered.localId,
+                            themeTitle = delivered.themeTitle,
+                            patchedModules = delivered.moduleCount,
+                            createdModules = delivered.moduleCount,
+                            totalStringsInjected = delivered.totalStrings,
+                            totalStringsUpdated = 0,
+                            skippedKeys = emptyList(),
+                            preservedElements = 0,
+                            backupPath = delivered.backupDirPath ?: delivered.mtzPath,
+                            darkModePatched = currentState.includeDarkModeXml,
+                            localeApplied = localeApplied,
+                            mamlStringsTranslated = delivered.mamlStringsTranslated
+                        )
                     )
                 }
-                val createdNote = if (report.createdModules > 0) ", tạo mới ${report.createdModules} module" else ""
-                val localeNote = if (localeApplied) ", đã chuyển vi-VN" else ""
+                val mamlNote = if (delivered.mamlStringsTranslated > 0) ", ${delivered.mamlStringsTranslated} chuỗi MAML" else ""
+                val msg = if (delivered.backupFolderName != null) {
+                    "Đã dịch '${delivered.themeTitle}', tạo bản sao lưu mới '${delivered.backupFolderName}' & xuất ${delivered.mtzFileName} ra Download (+${delivered.totalStrings} chuỗi$mamlNote). Chọn Khôi phục bản mới nhất để chủ đề hiện ngay trong Chủ đề của tôi."
+                } else {
+                    "Đã dịch '${delivered.themeTitle}' & xuất ${delivered.mtzFileName} ra Download (+${delivered.totalStrings} chuỗi$mamlNote). Mở Chủ đề → Nhập file .mtz, hoặc tạo 1 bản sao lưu Chủ đề rồi bấm Đóng gói vào Backup."
+                }
                 appendLog(
-                    category = "Tiêm Việt hóa",
-                    message = "${report.themeTitle}: +${report.totalStringsInjected} chuỗi$createdNote$localeNote, giữ ${report.preservedElements} thẻ gốc",
-                    command = "patch ${theme.localId} (${report.patchedModules} module, dark=${report.darkModePatched})",
+                    category = "Dịch & Đóng gói",
+                    message = msg,
+                    command = "${delivered.mtzPath}${delivered.backupDirPath?.let { " | $it (db+${delivered.dbRowsInserted})" }.orEmpty()}",
                     severity = LogSeverity.SUCCESS
                 )
-                emitMessage("Đã Việt hóa ${report.themeTitle} (+${report.totalStringsInjected} chuỗi). Mở Chủ đề để áp dụng lại.")
+                emitMessage(msg)
             }.onFailure { err ->
                 _uiState.update { it.copy(isPatchingThemeId = null) }
-                appendLog("Tiêm Việt hóa", err.message ?: "Lỗi tiêm tệp .mrc", severity = LogSeverity.ERROR)
-                emitMessage(err.message ?: "Không thể tiêm Việt hóa", isError = true)
+                appendLog("Dịch & Đóng gói", err.message ?: "Lỗi dịch và đóng gói chủ đề", severity = LogSeverity.ERROR)
+                emitMessage(err.message ?: "Không thể dịch và đóng gói chủ đề", isError = true)
             }
+        }
+    }
+
+    fun repackLastDeliveredThemeIntoBackup() {
+        val currentState = _uiState.value
+        val sourceId = currentState.lastDeliveredTheme?.sourceThemeId
+        val sourceTheme = if (sourceId != null) {
+            currentState.themes.firstOrNull { it.localId == sourceId }
+        } else null
+        if (sourceTheme != null) {
+            translateAndDeliverTheme(sourceTheme)
+        } else {
+            createVietsubBackupAndExportMtz()
         }
     }
 
@@ -1454,6 +1423,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     s.copy(
                         isPatchingBak = false,
                         lastGeneratedBackupDir = rep.newBackupDirPath,
+                        lastDeliveredTheme = DeliveredThemeResult(
+                            themeTitle = com.hypervi.app.engine.StockVietsubThemeBuilder.STOCK_TITLE_VI,
+                            localId = com.hypervi.app.engine.StockVietsubThemeBuilder.STOCK_LOCAL_ID,
+                            sourceThemeId = null,
+                            mtzFileName = rep.mtzFile.name,
+                            mtzPath = rep.mtzFile.absolutePath,
+                            backupFolderName = rep.newBackupFolderName,
+                            backupDirPath = rep.newBackupDirPath,
+                            moduleCount = rep.moduleCount,
+                            totalStrings = rep.totalStrings,
+                            dbRowsInserted = rep.dbRowsInserted
+                        ),
                         antiReset = if (unlocked) s.antiReset.copy(themeStoreRestricted = false) else s.antiReset,
                         lastPatchReport = PatchReport(
                             themeId = com.hypervi.app.engine.StockVietsubThemeBuilder.STOCK_LOCAL_ID,
@@ -1508,6 +1489,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 s.copy(
                     isCleaningBackup = false,
                     lastGeneratedBackupDir = null,
+                    lastDeliveredTheme = s.lastDeliveredTheme?.copy(backupDirPath = null, backupFolderName = null),
                     antiReset = s.antiReset.copy(themeStoreRestricted = lockApplied)
                 )
             }

@@ -18,6 +18,7 @@ import com.hypervi.app.engine.OnlineZhViTranslator
 import com.hypervi.app.engine.StockVietsubThemeBuilder
 import com.hypervi.app.model.BackupFileEntry
 import com.hypervi.app.model.BackupRecord
+import com.hypervi.app.model.DeliveredThemeResult
 import com.hypervi.app.model.DeviceHyperOsInfo
 import com.hypervi.app.model.LocalizationEntry
 import com.hypervi.app.model.LocalizationModulePack
@@ -609,19 +610,9 @@ class XiaomiThemeRepository(
                 extraTranslations = extraOnline
             )
 
-            val publicDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "HyperVN_Vietsub"
-            )
-            val targetDir = if (publicDir.mkdirs() || publicDir.isDirectory) {
-                publicDir
-            } else {
-                File(context.getExternalFilesDir(null) ?: context.filesDir, "HyperVN_Vietsub").apply { mkdirs() }
-            }
             val safeBase = rawName.removeSuffix(".mtz").replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "theme" }
-            val outFile = File(targetDir, "${safeBase}_Vietsub.mtz")
-            outFile.writeBytes(res.outputBytes)
-            notifyMediaScanner(outFile)
+            val outFileName = "${safeBase}_Vietsub.mtz"
+            val outFile = writeMtzToDownloads(outFileName, res.outputBytes)
 
             MtzFileTranslateOutcome(
                 outputFile = outFile,
@@ -1049,6 +1040,402 @@ class XiaomiThemeRepository(
                 runCatching { workDir.deleteRecursively() }
             }
         }
+    }
+
+    /**
+     * Translates ANY theme (active or selected) into a brand-new standalone Global-safe package
+     * without modifying the original Store theme or its DRM signature:
+     * 1) Exports `<SafeTitle>_Vietsub.mtz` straight to `/storage/emulated/0/Download/`.
+     * 2) If a base Themes `.bak` backup exists, clones it into a NEW timestamped backup folder
+     *    containing the translated theme + SQLite `db/` registration + updated `descript.xml`.
+     */
+    suspend fun translateThemeToBackupAndMtz(
+        sourceTheme: ThemeRecord,
+        selectedModules: List<LocalizationModulePack>,
+        includeDarkMode: Boolean = true,
+        createMissingModules: Boolean = true,
+        translateMamlAndMetadata: Boolean = true,
+        useOnlineTranslate: Boolean = false
+    ): Result<DeliveredThemeResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stamp = System.currentTimeMillis()
+            val workDir = File(context.getExternalFilesDir(null) ?: context.cacheDir, "theme_deliver_$stamp").apply {
+                mkdirs()
+            }
+            val stageDir = File(workDir, "staged").apply { mkdirs() }
+            try {
+                val newLocalId = "hypervn_vi_${sha256Hex(sourceTheme.localId.toByteArray(StandardCharsets.UTF_8)).take(10)}"
+                val origMrmBytes = bridge.readFile(sourceTheme.mrmPath)
+                    ?: throw IllegalStateException("Không đọc được tệp .mrm gốc của chủ đề ${sourceTheme.title}")
+                val origObj = JSONObject(origMrmBytes.toString(StandardCharsets.UTF_8).trimStart('\uFEFF'))
+
+                val rawTitle = sourceTheme.title.replace(Regex("\\s*\\(Việt hóa\\)$"), "").trim().ifBlank { "HyperVN Theme" }
+                val translatedBaseTitle = if (translateMamlAndMetadata && MamlThemeTranslator.containsChinese(rawTitle)) {
+                    val extra = if (useOnlineTranslate) OnlineZhViTranslator.translateBatch(listOf(rawTitle)) else emptyMap()
+                    val (tr, hits) = mamlTranslator.translateLiteral(rawTitle, extra)
+                    if (hits > 0 && tr.isNotBlank()) tr else rawTitle
+                } else {
+                    rawTitle
+                }
+                val finalTitle = "$translatedBaseTitle (Việt hóa)"
+                val uiVersion = origObj.optInt("uiVersion", origObj.optInt("platform", sourceTheme.uiVersion))
+                val adapterVersion = origObj.optString("miuiAdapterVersion", "3.2").trim().ifEmpty { "3.2" }
+
+                val packByPkg = selectedModules.associateBy { it.packageName }
+                val packByCode = selectedModules.associateBy { it.resourceCode }
+                val coveredPackages = HashSet<String>()
+                val stagedSubs = mutableListOf<StockVietsubThemeBuilder.StagedSubModule>()
+                var totalStrings = 0
+                var mamlStringsTranslated = 0
+
+                // 1. Pull & translate existing modules from the source theme into stageDir (never touching originals!)
+                for (mod in sourceTheme.modules) {
+                    if (mod.resourceCode == "theme") continue
+                    val subLocalId = StockVietsubThemeBuilder.deterministicSubLocalId(newLocalId, mod.resourceCode)
+                    val modDir = File(stageDir, mod.resourceCode).apply { mkdirs() }
+                    val rawMrcFile = File(modDir, "raw_$subLocalId.mrc")
+                    val finalMrcFile = File(modDir, "$subLocalId.mrc")
+                    val subMrmFile = File(modDir, "$subLocalId.mrm")
+
+                    if (!bridge.pullFileToLocal(mod.mrcPath, rawMrcFile) || !rawMrcFile.isFile || rawMrcFile.length() == 0L) {
+                        continue
+                    }
+
+                    var patched = false
+                    if (translateMamlAndMetadata && mod.resourceCode in MamlThemeTranslator.MAML_MODULE_CODES && rawMrcFile.length() <= 32L * 1024L * 1024L) {
+                        val origBytes = rawMrcFile.readBytes()
+                        if (MamlThemeTranslator.looksLikeZip(origBytes)) {
+                            val extraOnline = if (useOnlineTranslate) {
+                                val missing = mamlTranslator.collectUnmatchedChineseFromMrc(origBytes)
+                                if (missing.isNotEmpty()) OnlineZhViTranslator.translateBatch(missing) else emptyMap()
+                            } else emptyMap()
+                            val mamlRes = mamlTranslator.patchMamlMrcBytes(origBytes, extraOnline)
+                            if (mamlRes.stringsTranslated > 0) {
+                                finalMrcFile.writeBytes(mamlRes.patchedZipBytes)
+                                mamlStringsTranslated += mamlRes.stringsTranslated
+                                patched = true
+                            }
+                        }
+                    } else {
+                        val matchedPack = packByPkg[mod.packageName]
+                            ?: packByCode[mod.resourceCode]
+                            ?: packByPkg[MrmFileParser.RESOURCE_CODE_TO_PACKAGE[mod.resourceCode]]
+                        if (matchedPack != null && matchedPack.entries.isNotEmpty() && rawMrcFile.length() <= 32L * 1024L * 1024L) {
+                            val origBytes = rawMrcFile.readBytes()
+                            if (MamlThemeTranslator.looksLikeZip(origBytes)) {
+                                val patchRes = MrcArchivePatcher.patchMrcBytes(
+                                    originalMrcBytes = origBytes,
+                                    entries = matchedPack.entries,
+                                    includeDarkMode = includeDarkMode
+                                )
+                                finalMrcFile.writeBytes(patchRes.patchedZipBytes)
+                                totalStrings += patchRes.addedStrings + patchRes.updatedStrings
+                                coveredPackages.add(matchedPack.packageName)
+                                patched = true
+                            }
+                        }
+                    }
+
+                    if (!patched) {
+                        if (!rawMrcFile.renameTo(finalMrcFile)) {
+                            rawMrcFile.copyTo(finalMrcFile, overwrite = true)
+                        }
+                    }
+                    runCatching { if (rawMrcFile.exists()) rawMrcFile.delete() }
+
+                    val mrcSize = finalMrcFile.length()
+                    val mrcSha1 = sha1FileHex(finalMrcFile)
+                    val subMrmBytes = StockVietsubThemeBuilder.buildSubResourceMrmBytes(
+                        parentLocalId = newLocalId,
+                        subLocalId = subLocalId,
+                        resourceCode = mod.resourceCode,
+                        mrcSize = mrcSize,
+                        mrcSha1 = mrcSha1,
+                        title = finalTitle,
+                        author = sourceTheme.author,
+                        version = sourceTheme.version,
+                        uiVersion = uiVersion,
+                        adapterVersion = adapterVersion,
+                        updatedTime = stamp
+                    )
+                    subMrmFile.writeBytes(subMrmBytes)
+                    stagedSubs.add(
+                        StockVietsubThemeBuilder.StagedSubModule(
+                            resourceCode = mod.resourceCode,
+                            subLocalId = subLocalId,
+                            mrcFile = finalMrcFile,
+                            mrmFile = subMrmFile,
+                            mrcSize = mrcSize,
+                            mrcSha1 = mrcSha1
+                        )
+                    )
+                }
+
+                // 2. Also add missing Vietnamese system modules (Settings, SystemUI, Launcher, Framework, etc.)
+                if (createMissingModules) {
+                    val existingCodes = stagedSubs.map { it.resourceCode }.toHashSet()
+                    val emptyZip = createEmptyZipBytes()
+                    for (pack in selectedModules) {
+                        if (pack.entries.isEmpty() || pack.resourceCode == "theme") continue
+                        if (pack.packageName in coveredPackages || pack.resourceCode in existingCodes) continue
+                        val subLocalId = StockVietsubThemeBuilder.deterministicSubLocalId(newLocalId, pack.resourceCode)
+                        val modDir = File(stageDir, pack.resourceCode).apply { mkdirs() }
+                        val finalMrcFile = File(modDir, "$subLocalId.mrc")
+                        val subMrmFile = File(modDir, "$subLocalId.mrm")
+
+                        val patchRes = MrcArchivePatcher.patchMrcBytes(
+                            originalMrcBytes = emptyZip,
+                            entries = pack.entries,
+                            includeDarkMode = includeDarkMode
+                        )
+                        finalMrcFile.writeBytes(patchRes.patchedZipBytes)
+                        val mrcSize = patchRes.patchedZipBytes.size.toLong()
+                        val mrcSha1 = StockVietsubThemeBuilder.sha1Hex(patchRes.patchedZipBytes)
+                        val subMrmBytes = StockVietsubThemeBuilder.buildSubResourceMrmBytes(
+                            parentLocalId = newLocalId,
+                            subLocalId = subLocalId,
+                            resourceCode = pack.resourceCode,
+                            mrcSize = mrcSize,
+                            mrcSha1 = mrcSha1,
+                            title = finalTitle,
+                            author = sourceTheme.author,
+                            version = sourceTheme.version,
+                            uiVersion = uiVersion,
+                            adapterVersion = adapterVersion,
+                            updatedTime = stamp
+                        )
+                        subMrmFile.writeBytes(subMrmBytes)
+                        totalStrings += patchRes.addedStrings + patchRes.updatedStrings
+                        coveredPackages.add(pack.packageName)
+                        existingCodes.add(pack.resourceCode)
+                        stagedSubs.add(
+                            StockVietsubThemeBuilder.StagedSubModule(
+                                resourceCode = pack.resourceCode,
+                                subLocalId = subLocalId,
+                                mrcFile = finalMrcFile,
+                                mrmFile = subMrmFile,
+                                mrcSize = mrcSize,
+                                mrcSha1 = mrcSha1
+                            )
+                        )
+                    }
+                }
+
+                if (stagedSubs.isEmpty()) {
+                    throw IllegalStateException("Không tạo được module nào từ chủ đề ${sourceTheme.title}.")
+                }
+
+                // 3. Build Global-safe parent .mrm preserving thumbnails/previews from original theme
+                val totalMrcSize = stagedSubs.sumOf { it.mrcSize }
+                val subResources = JSONArray().apply {
+                    for (sub in stagedSubs) {
+                        put(JSONObject().apply {
+                            put("localId", sub.subLocalId)
+                            put("resourceCode", sub.resourceCode)
+                            put("extraMeta", JSONObject())
+                            put("metaPath", JSONObject.NULL)
+                            put("contentPath", JSONObject.NULL)
+                        })
+                    }
+                }
+                origObj.put("localId", newLocalId)
+                origObj.put("onlineId", JSONObject.NULL)
+                origObj.put("assemblyId", newLocalId)
+                origObj.put("productId", JSONObject.NULL)
+                origObj.put("rightsPath", JSONObject.NULL)
+                origObj.put("price", 0)
+                origObj.put("bought", true)
+                origObj.put("check_bought", true)
+                origObj.put("size", totalMrcSize)
+                origObj.put("updatedTime", stamp)
+                origObj.put("subResources", subResources)
+                origObj.put("titles", JSONObject().apply {
+                    put("vi_VN", finalTitle)
+                    put("en_US", finalTitle)
+                    put("zh_CN", finalTitle)
+                    put("fallback", finalTitle)
+                })
+                val parentMrmBytes = origObj.toString(2).toByteArray(StandardCharsets.UTF_8)
+                val parentMrmFile = File(stageDir, "$newLocalId.mrm").apply { writeBytes(parentMrmBytes) }
+                val parentMrmSha1 = StockVietsubThemeBuilder.sha1Hex(parentMrmBytes)
+
+                val stagedBundle = StockVietsubThemeBuilder.StagedThemeBundle(
+                    localId = newLocalId,
+                    title = finalTitle,
+                    author = sourceTheme.author,
+                    version = sourceTheme.version,
+                    uiVersion = uiVersion,
+                    adapterVersion = adapterVersion,
+                    mrmFile = parentMrmFile,
+                    mrmSha1 = parentMrmSha1,
+                    totalMrcSize = totalMrcSize,
+                    totalStrings = totalStrings,
+                    mamlStringsTranslated = mamlStringsTranslated,
+                    subModules = stagedSubs
+                )
+
+                // 4. Stream .mtz directly to /storage/emulated/0/Download/<SafeTitle>_Vietsub.mtz
+                val safeBase = translatedBaseTitle
+                    .replace(Regex("[^\\p{L}\\p{N}._-]+"), "_")
+                    .trim('_')
+                    .take(40)
+                    .ifBlank { "HyperVN_Theme" }
+                val mtzFileName = "${safeBase}_Vietsub.mtz"
+                val tmpMtz = File(workDir, mtzFileName)
+                StockVietsubThemeBuilder.buildMtzFileFromStagedBundle(stagedBundle, tmpMtz)
+                val savedMtz = writeMtzFileToDownloads(mtzFileName, tmpMtz)
+
+                // 5. If a base Themes .bak exists on the phone, clone it with THIS translated theme + SQLite DB row!
+                var backupFolderName: String? = null
+                var backupDirPath: String? = null
+                var dbRowsInserted = 0
+                val origBakPath = findLatestThemeBackupBak()
+                if (origBakPath != null) {
+                    val localOrigBak = File(workDir, "orig.bak")
+                    val localNewBak = File(workDir, "new.bak")
+                    val localNewDescript = File(workDir, "descript.xml")
+                    if (bridge.pullFileToLocal(origBakPath, localOrigBak) && localOrigBak.isFile && localOrigBak.length() > 0L) {
+                        val origBakFile = File(origBakPath)
+                        val origBakFileName = origBakFile.name
+                        val origParentDir = origBakFile.parent ?: "/storage/emulated/0/MIUI/backup/AllBackup/orig"
+                        val origDescriptText = bridge.readFile("$origParentDir/descript.xml")
+                            ?.takeIf { it.size in 1..(256 * 1024) }
+                            ?.toString(StandardCharsets.UTF_8)
+
+                        val bakBuild = BakArchivePatcher.addStagedThemeToBakFile(
+                            sourceBak = localOrigBak,
+                            destBak = localNewBak,
+                            stagedBundle = stagedBundle,
+                            workDir = workDir
+                        )
+                        dbRowsInserted = bakBuild.dbRowsInserted
+
+                        val (deviceCode, miuiVersion) = queryDeviceBackupProps()
+                        val fmt = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                        val origFolderName = File(origParentDir).name
+                        var newMillis = System.currentTimeMillis()
+                        var candidateFolder = fmt.format(java.util.Date(newMillis))
+                        if (candidateFolder == origFolderName) {
+                            newMillis += 1_000L
+                            candidateFolder = fmt.format(java.util.Date(newMillis))
+                        }
+                        val targetDir = "/storage/emulated/0/MIUI/backup/AllBackup/$candidateFolder"
+                        val newDescriptXml = MiuiBackupDescriptBuilder.buildThemesOnlyDescriptXml(
+                            origDescriptXml = origDescriptText,
+                            bakFileName = origBakFileName,
+                            newBakSizeBytes = localNewBak.length(),
+                            newDateMillis = newMillis,
+                            deviceCode = deviceCode,
+                            miuiVersion = miuiVersion
+                        )
+                        localNewDescript.writeText(newDescriptXml, StandardCharsets.UTF_8)
+                        val pushedBak = bridge.pushLocalFileAtomic(localNewBak, "$targetDir/$origBakFileName")
+                        val pushedXml = bridge.pushLocalFileAtomic(localNewDescript, "$targetDir/descript.xml")
+                        if (pushedBak && pushedXml) {
+                            backupFolderName = candidateFolder
+                            backupDirPath = targetDir
+                        }
+                    }
+                }
+
+                DeliveredThemeResult(
+                    themeTitle = finalTitle,
+                    localId = newLocalId,
+                    sourceThemeId = sourceTheme.localId,
+                    mtzFileName = mtzFileName,
+                    mtzPath = savedMtz.absolutePath,
+                    backupFolderName = backupFolderName,
+                    backupDirPath = backupDirPath,
+                    moduleCount = stagedSubs.size,
+                    totalStrings = totalStrings,
+                    mamlStringsTranslated = mamlStringsTranslated,
+                    dbRowsInserted = dbRowsInserted
+                )
+            } finally {
+                runCatching { workDir.deleteRecursively() }
+            }
+        }
+    }
+
+    private suspend fun queryDeviceBackupProps(): Pair<String, String> {
+        var deviceCode = android.os.Build.DEVICE.orEmpty().ifBlank { "xiaomi" }
+        var miuiVersion = android.os.Build.VERSION.INCREMENTAL.orEmpty().ifBlank { "OS2.0.0.0" }
+        if (bridge.hasPrivilegedShell()) {
+            val (_, propsOut) = bridge.execShell(
+                "echo __DEV__=\$(getprop ro.product.device); " +
+                    "echo __OS__=\$(getprop ro.mi.os.version.name); " +
+                    "echo __INC__=\$(getprop ro.build.version.incremental)"
+            )
+            propsOut.lineSequence().forEach { line ->
+                val t = line.trim()
+                when {
+                    t.startsWith("__DEV__=") -> t.removePrefix("__DEV__=").trim().takeIf { it.isNotEmpty() }?.let { deviceCode = it }
+                    t.startsWith("__OS__=") -> t.removePrefix("__OS__=").trim().takeIf { it.isNotEmpty() }?.let { miuiVersion = it }
+                    t.startsWith("__INC__=") && miuiVersion == "OS2.0.0.0" -> {
+                        t.removePrefix("__INC__=").trim().takeIf { it.isNotEmpty() }?.let { miuiVersion = it }
+                    }
+                }
+            }
+        }
+        return deviceCode to miuiVersion
+    }
+
+    private suspend fun writeMtzToDownloads(fileName: String, bytes: ByteArray): File {
+        val staged = File(context.getExternalFilesDir(null) ?: context.filesDir, fileName)
+        staged.writeBytes(bytes)
+        return writeMtzFileToDownloads(fileName, staged)
+    }
+
+    private suspend fun writeMtzFileToDownloads(fileName: String, sourceFile: File): File {
+        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val directTarget = File(downloadsDir, fileName)
+        var savedFile: File? = null
+
+        val wroteDirect = runCatching {
+            if (downloadsDir.mkdirs() || downloadsDir.isDirectory) {
+                sourceFile.inputStream().use { input ->
+                    directTarget.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
+                true
+            } else false
+        }.getOrDefault(false)
+
+        if (wroteDirect) {
+            savedFile = directTarget
+        } else if (bridge.hasPrivilegedShell()) {
+            val remotePath = "/storage/emulated/0/Download/$fileName"
+            if (bridge.pushLocalFileAtomic(sourceFile, remotePath)) {
+                savedFile = File(remotePath)
+            }
+        }
+
+        if (savedFile == null) {
+            val fallbackDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "Download").apply { mkdirs() }
+            val fallbackFile = File(fallbackDir, fileName)
+            sourceFile.inputStream().use { input ->
+                fallbackFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
+                }
+            }
+            savedFile = fallbackFile
+        }
+        notifyMediaScanner(savedFile)
+        return savedFile
+    }
+
+    private fun sha1FileHex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-1")
+        val buf = ByteArray(64 * 1024)
+        file.inputStream().use { input ->
+            while (true) {
+                val r = input.read(buf)
+                if (r <= 0) break
+                md.update(buf, 0, r)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     suspend fun deleteGeneratedBackupFolder(backupDirPath: String): Result<Boolean> = withContext(Dispatchers.IO) {

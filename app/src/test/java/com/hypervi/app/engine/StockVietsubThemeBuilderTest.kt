@@ -255,6 +255,56 @@ class StockVietsubThemeBuilderTest {
     }
 
     @Test
+    fun translatesExistingThemeToStandaloneMtzWithoutModifyingOriginal() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val bridge = FileAccessBridge(context)
+        val repo = XiaomiThemeRepository(context, bridge)
+        val catalog = LocalizationPackRepository(context).loadCatalog()
+        val modules = catalog.modulesByProfile["hyperos_2"]!!
+
+        val rootPath = repo.createEmulatorSampleTheme().getOrThrow()
+        val origMrm = File(rootPath, "meta/theme/mock_default.mrm")
+        val origMrc = File(rootPath, "content/theme/mock_default.mrc")
+        val origMrmBytes = origMrm.readBytes()
+        val origMrcBytes = origMrc.readBytes()
+
+        val (_, scanned) = repo.scanThemes()
+        val source = scanned.first { it.localId == "mock_default" }
+
+        val delivered = repo.translateThemeToBackupAndMtz(
+            sourceTheme = source,
+            selectedModules = modules,
+            includeDarkMode = true,
+            createMissingModules = true
+        ).getOrThrow()
+
+        // Original theme files MUST remain byte-for-byte untouched
+        assertTrue(origMrmBytes.contentEquals(origMrm.readBytes()))
+        assertTrue(origMrcBytes.contentEquals(origMrc.readBytes()))
+
+        assertTrue(delivered.mtzFileName.endsWith("_Vietsub.mtz"))
+        assertTrue(delivered.moduleCount >= 20)
+        assertTrue(delivered.totalStrings >= 1000)
+
+        val mtzFile = File(delivered.mtzPath)
+        assertTrue("Exported .mtz should exist at ${mtzFile.absolutePath}", mtzFile.isFile)
+        val entryNames = mutableSetOf<String>()
+        ZipInputStream(ByteArrayInputStream(mtzFile.readBytes())).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                entryNames.add(e.name)
+                zis.closeEntry()
+                e = zis.nextEntry
+            }
+        }
+        assertTrue(entryNames.contains("description.xml"))
+        assertTrue(entryNames.contains("com.android.settings"))
+        assertTrue(entryNames.contains("com.android.systemui"))
+        assertTrue(entryNames.contains("framework-res"))
+        assertTrue(mtzFile.delete())
+    }
+
+    @Test
     fun findActiveThemeSelectsOnlyActiveRecord() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.app.Application>()
         val bridge = FileAccessBridge(context)

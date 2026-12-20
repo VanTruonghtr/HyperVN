@@ -107,6 +107,20 @@ data class ThemeRecord(
     val hasMamlModules: Boolean = false
 )
 
+data class DeliveredThemeResult(
+    val themeTitle: String,
+    val localId: String,
+    val sourceThemeId: String? = null,
+    val mtzFileName: String,
+    val mtzPath: String,
+    val backupFolderName: String? = null,
+    val backupDirPath: String? = null,
+    val moduleCount: Int,
+    val totalStrings: Int,
+    val mamlStringsTranslated: Int = 0,
+    val dbRowsInserted: Int = 0
+)
+
 data class LocalizationProfile(
     val id: String,
     val label: String,

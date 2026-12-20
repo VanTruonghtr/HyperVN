@@ -42,10 +42,77 @@ object ThemeBackupDbPatcher {
         "assembly_id", "assemblyid", "hash"
     )
 
+    private data class DbSubRecord(
+        val subLocalId: String,
+        val resourceCode: String,
+        val mrcSize: Long,
+        val mrcSha1: String
+    )
+
+    private data class DbThemeRecord(
+        val localId: String,
+        val title: String,
+        val author: String,
+        val version: String,
+        val parentSha1: String,
+        val totalMrcSize: Long,
+        val subRecords: List<DbSubRecord>
+    )
+
     fun patchDatabaseFile(
         dbFile: File,
         bundle: StockVietsubThemeBuilder.StockThemeBuildResult,
         defaultDataRoot: String = DEFAULT_DATA_ROOT
+    ): DbPatchResult {
+        val subs = bundle.subModules.map { sub ->
+            DbSubRecord(
+                subLocalId = sub.subLocalId,
+                resourceCode = sub.resourceCode,
+                mrcSize = sub.mrcBytes.size.toLong(),
+                mrcSha1 = StockVietsubThemeBuilder.sha1Hex(sub.mrcBytes)
+            )
+        }
+        val record = DbThemeRecord(
+            localId = bundle.localId,
+            title = bundle.title,
+            author = StockVietsubThemeBuilder.STOCK_AUTHOR,
+            version = StockVietsubThemeBuilder.STOCK_VERSION,
+            parentSha1 = StockVietsubThemeBuilder.sha1Hex(bundle.mrmJsonBytes),
+            totalMrcSize = subs.sumOf { it.mrcSize },
+            subRecords = subs
+        )
+        return patchDatabaseFileInternal(dbFile, record, defaultDataRoot)
+    }
+
+    fun patchDatabaseFile(
+        dbFile: File,
+        bundle: StockVietsubThemeBuilder.StagedThemeBundle,
+        defaultDataRoot: String = DEFAULT_DATA_ROOT
+    ): DbPatchResult {
+        val subs = bundle.subModules.map { sub ->
+            DbSubRecord(
+                subLocalId = sub.subLocalId,
+                resourceCode = sub.resourceCode,
+                mrcSize = sub.mrcSize,
+                mrcSha1 = sub.mrcSha1
+            )
+        }
+        val record = DbThemeRecord(
+            localId = bundle.localId,
+            title = bundle.title,
+            author = bundle.author,
+            version = bundle.version,
+            parentSha1 = bundle.mrmSha1,
+            totalMrcSize = bundle.totalMrcSize,
+            subRecords = subs
+        )
+        return patchDatabaseFileInternal(dbFile, record, defaultDataRoot)
+    }
+
+    private fun patchDatabaseFileInternal(
+        dbFile: File,
+        bundle: DbThemeRecord,
+        defaultDataRoot: String
     ): DbPatchResult {
         if (!dbFile.isFile || dbFile.length() == 0L) {
             return DbPatchResult(false, 0, 0)
@@ -61,8 +128,8 @@ object ThemeBackupDbPatcher {
             var tablesUpdated = 0
             var rowsInserted = 0
             val nowMillis = System.currentTimeMillis()
-            val totalThemeSize = bundle.subModules.sumOf { it.mrcBytes.size.toLong() }
-            val parentSha1 = StockVietsubThemeBuilder.sha1Hex(bundle.mrmJsonBytes)
+            val totalThemeSize = bundle.totalMrcSize
+            val parentSha1 = bundle.parentSha1
             val titlesJson = JSONObject().apply {
                 put("vi_VN", bundle.title)
                 put("en_US", bundle.title)
@@ -106,6 +173,8 @@ object ThemeBackupDbPatcher {
                         assemblyId = bundle.localId,
                         title = bundle.title,
                         titlesJson = titlesJson,
+                        author = bundle.author,
+                        version = bundle.version,
                         hash = parentSha1,
                         sizeBytes = totalThemeSize,
                         metaPath = "$inferredDataRoot/meta/theme/${bundle.localId}.mrm",
@@ -119,7 +188,7 @@ object ThemeBackupDbPatcher {
                         rowsInserted++
                     }
 
-                    // If table also tracks sub-resource rows, clone a sub-resource row template for all 20 modules
+                    // If table also tracks sub-resource rows, clone a sub-resource row template for all modules
                     val subTemplate = findTemplateRow(
                         db = db,
                         table = table,
@@ -129,7 +198,7 @@ object ThemeBackupDbPatcher {
                         metaPathCol = metaPathCol
                     )
                     if (subTemplate != null && (resourceCodeCol != null || metaPathCol != null)) {
-                        for (sub in bundle.subModules) {
+                        for (sub in bundle.subRecords) {
                             val subTitlesJson = JSONObject().apply {
                                 val label = "${bundle.title} (${sub.resourceCode})"
                                 put("vi_VN", label)
@@ -146,8 +215,10 @@ object ThemeBackupDbPatcher {
                                 assemblyId = bundle.localId,
                                 title = "${bundle.title} (${sub.resourceCode})",
                                 titlesJson = subTitlesJson,
-                                hash = StockVietsubThemeBuilder.sha1Hex(sub.mrcBytes),
-                                sizeBytes = sub.mrcBytes.size.toLong(),
+                                author = bundle.author,
+                                version = bundle.version,
+                                hash = sub.mrcSha1,
+                                sizeBytes = sub.mrcSize,
                                 metaPath = "$inferredDataRoot/meta/${sub.resourceCode}/${sub.subLocalId}.mrm",
                                 contentPath = "$inferredDataRoot/content/${sub.resourceCode}/${sub.subLocalId}.mrc",
                                 nowMillis = nowMillis
@@ -300,6 +371,8 @@ object ThemeBackupDbPatcher {
         assemblyId: String,
         title: String,
         titlesJson: String,
+        author: String,
+        version: String,
         hash: String,
         sizeBytes: Long,
         metaPath: String,
@@ -326,8 +399,8 @@ object ThemeBackupDbPatcher {
                 "resource_code", "resourcecode" -> values.put(col.name, resourceCode)
                 "title", "name", "local_title" -> values.put(col.name, title)
                 "titles" -> values.put(col.name, titlesJson)
-                "author", "designer" -> values.put(col.name, StockVietsubThemeBuilder.STOCK_AUTHOR)
-                "version" -> values.put(col.name, StockVietsubThemeBuilder.STOCK_VERSION)
+                "author", "designer" -> values.put(col.name, author)
+                "version" -> values.put(col.name, version)
                 "hash", "md5", "sha1" -> values.put(col.name, hash)
                 "size", "file_size", "filesize" -> values.put(col.name, sizeBytes)
                 "meta_path", "metapath", "file_path", "filepath" -> values.put(col.name, metaPath)

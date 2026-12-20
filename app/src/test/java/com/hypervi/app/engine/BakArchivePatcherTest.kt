@@ -351,6 +351,36 @@ class BakArchivePatcherTest {
         }
     }
 
+    @Test
+    fun addStagedThemeToBakFileStreamsFilesCleanly() {
+        val headerPrefix = "MIUI BACKUP\nversion=3\n\u0000\u0000".toByteArray(StandardCharsets.US_ASCII)
+        val tarOut = ByteArrayOutputStream()
+        tarOut.write(headerPrefix)
+        writeTarEntry(tarOut, "apps/com.android.thememanager/ef/MIUI/theme/.data/rights/theme/orig.mra", "ORIG_RIGHTS".toByteArray(StandardCharsets.UTF_8))
+        tarOut.write(ByteArray(1024))
+
+        val workDir = kotlin.io.path.createTempDirectory("hypervn_staged_").toFile()
+        val src = File(workDir, "src.bak")
+        val dst = File(workDir, "dst.bak")
+        try {
+            src.writeBytes(tarOut.toByteArray())
+            val rawBundle = StockVietsubThemeBuilder.buildDataBundle(
+                modules = listOf(settingsPack),
+                profile = null,
+                includeDarkMode = true
+            )
+            val staged = StockVietsubThemeBuilder.writeStockBundleToStageDir(rawBundle, File(workDir, "stage"))
+            val res = BakArchivePatcher.addStagedThemeToBakFile(src, dst, staged, workDir, dbPatcher = null)
+            assertEquals(1, res.modulesAdded)
+            val entries = readAllTarEntries(dst.readBytes(), headerPrefix.size).associate { it.first to it.second }
+            assertEquals("ORIG_RIGHTS", entries["apps/com.android.thememanager/ef/MIUI/theme/.data/rights/theme/orig.mra"]!!.toString(StandardCharsets.UTF_8))
+            val sub = staged.subModules.first()
+            assertTrue(entries["apps/com.android.thememanager/ef/MIUI/theme/.data/content/com.android.settings/${sub.subLocalId}.mrc"]!!.contentEquals(sub.mrcFile.readBytes()))
+        } finally {
+            workDir.deleteRecursively()
+        }
+    }
+
     private fun readAllTarEntries(bakBytes: ByteArray, tarStart: Int): List<Pair<String, ByteArray>> {
         val result = mutableListOf<Pair<String, ByteArray>>()
         val input = ByteArrayInputStream(bakBytes, tarStart, bakBytes.size - tarStart)

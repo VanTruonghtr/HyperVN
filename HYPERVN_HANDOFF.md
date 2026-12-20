@@ -1,12 +1,26 @@
-# HyperVN — Handoff (`v2.8.5`, `versionCode = 17` — Clone-Base Global Vietsub Backup, SQLite DB Patch, Zlib `.bak` & Direct `Download/*.mtz`)
+# HyperVN — Handoff (`v2.9.0`, `versionCode = 18` — Unified Translate → Backup `.bak` + Direct `Download/<Theme>_Vietsub.mtz` + Import/Restore Card)
 
-## Trạng thái mới nhất (`v2.8.5`)
+## Trạng thái mới nhất (`v2.9.0`)
 - **GitHub Repo**: `https://github.com/VanTruonghtr/HyperVN` (nhánh `main`, đã loại trừ `keystore/`, `keystore.properties`, `local.properties`, `device_backups/`, `*.apk`, `*.jks`, `*.mp4`, `hypervn-vi-pack.zip`).
-- **GitHub Release (`v2.8.5`)**: `https://github.com/VanTruonghtr/HyperVN/releases/tag/v2.8.5`
-  - **APK OTA**: `https://github.com/VanTruonghtr/HyperVN/releases/download/v2.8.5/HyperVN-v2.8.5-htr-signed.apk` (`12,486,281` bytes, `zipalign -c -P 16 4` = `0`, `apksigner` v3 verified `CN=htr, OU=HyperVN, O=htr, L=VN, C=VN`)
-  - **Pack OTA**: `https://github.com/VanTruonghtr/HyperVN/releases/download/v2.8.5/hypervn-vi-pack.zip`
-- **Kiểm thử tự động**: **65/65 tests passed, 0 failures, 0 errors** (Debug + Release + R8 `minifyReleaseWithR8` + `lintVitalRelease` + Robolectric Compose E2E + Visual QA).
-- **Danh tính ứng dụng**: `HyperVN`, `applicationId = "com.htr.hypervn"`, namespace `com.hypervi.app`, `versionCode = 17`, `versionName = "2.8.5"`, `STOCK_VERSION = "2.8.5"`.
+- **GitHub Release (`v2.9.0`)**: `https://github.com/VanTruonghtr/HyperVN/releases/tag/v2.9.0`
+  - **APK OTA**: `https://github.com/VanTruonghtr/HyperVN/releases/download/v2.9.0/HyperVN-v2.9.0-htr-signed.apk` (`12,502,659` bytes, `zipalign -c -P 16 4` = `0`, `apksigner` v3 verified `CN=htr, OU=HyperVN, O=htr, L=VN, C=VN`)
+  - **Pack OTA**: `https://github.com/VanTruonghtr/HyperVN/releases/download/v2.9.0/hypervn-vi-pack.zip`
+- **Kiểm thử tự động**: **67/67 tests passed, 0 failures, 0 errors** (Debug + Release + R8 `minifyReleaseWithR8` + `lintVitalRelease` + Robolectric Compose E2E + Visual QA).
+- **Danh tính ứng dụng**: `HyperVN`, `applicationId = "com.htr.hypervn"`, namespace `com.hypervi.app`, `versionCode = 18`, `versionName = "2.9.0"`, `STOCK_VERSION = "2.9.0"`.
+
+## Thay đổi chính trong `v2.9.0`
+1. **Thống nhất luồng dịch cho MỌI chủ đề (đang dùng hoặc bất kỳ chủ đề nào trong danh sách)**:
+   - Không còn sửa đè `.data/` làm hỏng DRM Store hay tạo file vô hình trong My Themes.
+   - `StockVietsubThemeBuilder.StagedThemeBundle` + `buildMtzFileFromStagedBundle()` stream từ đĩa sang `.mtz` và `.bak` (không OOM dù theme có icon/màn hình khóa 40+ MB).
+   - `XiaomiThemeRepository.translateThemeToBackupAndMtz()`:
+     1. Giữ nguyên icon/wallpaper/lockscreen/preview gốc + dịch MAML + bổ sung 20 module tiếng Việt Sáng & Tối.
+     2. Xuất trực tiếp `Download/<TenTheme>_Vietsub.mtz` (có MediaScanner + fallback ADB/Shizuku).
+     3. Nếu đã có bản sao lưu Themes gốc trên máy, tự động nhân bản thành bản sao lưu mới trong `MIUI/backup/AllBackup/<yyyyMMdd_HHmmss>/` chứa **chính chủ đề vừa dịch**, đăng ký thẳng vào SQLite `db/<name>.db` và cập nhật `descript.xml`.
+   - `translateMtzUri()` cũng xuất trực tiếp ra `Download/<TenTheme>_Vietsub.mtz`.
+2. **Thẻ hướng dẫn nhập/khôi phục 1 chạm (`DeliveredThemeGuideCard` trên `ThemesScreen.kt`)**:
+   - Hiển thị ngay tên chủ đề mới, đường dẫn `Download/<TenTheme>_Vietsub.mtz`, thư mục sao lưu mới (nếu có).
+   - Nút 1 chạm: **Mở Sao lưu để Khôi phục ngay** / **Mở Chủ đề để Nhập .mtz**, **Đóng gói vào Backup** (nếu chưa có bản sao lưu gốc) và **Xóa backup & Giữ**.
+3. **Kiểm thử mới**: `translatesExistingThemeToStandaloneMtzWithoutModifyingOriginal` (`StockVietsubThemeBuilderTest`) và `addStagedThemeToBakFileStreamsFilesCleanly` (`BakArchivePatcherTest`).
 
 ## Thay đổi chính trong `v2.8.5`
 1. **Tạo bản sao lưu mới từ bản gốc của máy (không sửa đè bản gốc hay DRM theme Store)**:

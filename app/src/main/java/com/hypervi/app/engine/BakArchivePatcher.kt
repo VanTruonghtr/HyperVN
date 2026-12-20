@@ -210,6 +210,36 @@ object BakArchivePatcher {
         dbPatcher: ((File, StockVietsubThemeBuilder.StockThemeBuildResult) -> ThemeBackupDbPatcher.DbPatchResult)? =
             ThemeBackupDbPatcher::patchDatabaseFile
     ): StandaloneBakBuildOutcome {
+        val stageDir = File(workDir, "stock_stage_${System.nanoTime()}").apply { mkdirs() }
+        return try {
+            val staged = StockVietsubThemeBuilder.writeStockBundleToStageDir(stockBundle, stageDir)
+            addStagedThemeToBakFile(
+                sourceBak = sourceBak,
+                destBak = destBak,
+                stagedBundle = staged,
+                workDir = workDir,
+                dbPatcher = if (dbPatcher != null) {
+                    { dbFile, _ -> dbPatcher(dbFile, stockBundle) }
+                } else null
+            )
+        } finally {
+            runCatching { stageDir.deleteRecursively() }
+        }
+    }
+
+    /**
+     * Streams a disk-staged translated theme (any Store/local theme or the built-in Stock theme)
+     * into a cloned `.bak` archive while keeping all original Store themes and `rights/` untouched
+     * and registering the new theme in `apps/com.android.thememanager/db/<name>.db`.
+     */
+    fun addStagedThemeToBakFile(
+        sourceBak: File,
+        destBak: File,
+        stagedBundle: StockVietsubThemeBuilder.StagedThemeBundle,
+        workDir: File,
+        dbPatcher: ((File, StockVietsubThemeBuilder.StagedThemeBundle) -> ThemeBackupDbPatcher.DbPatchResult)? =
+            ThemeBackupDbPatcher::patchDatabaseFile
+    ): StandaloneBakBuildOutcome {
         require(sourceBak.isFile) { "Không tìm thấy tệp sao lưu .bak nguồn" }
         require(sourceBak.length() <= MAX_BAK_BYTES) { "Tệp .bak vượt quá giới hạn an toàn 250 MB" }
         workDir.mkdirs()
@@ -228,9 +258,9 @@ object BakArchivePatcher {
             }
             val tarSourceStart = if (container.isZlibCompressed) 0 else container.tarOffset
 
-            // Pass 1: detect .data prefix and extract apps/com.android.thememanager/db/*.db (+ -wal/-shm)
+            // Pass 1: detect .data prefix and extract apps/com.android.thememanager/db/<name>.db (+ -wal/-shm)
             var dataPrefix: String? = null
-            val extractedDbEntries = LinkedHashMap<String, File>() // norm tar path -> staged local file
+            val extractedDbEntries = LinkedHashMap<String, File>()
             val companionPathsByDbPath = HashMap<String, MutableList<String>>()
             val ioBuf = ByteArray(IO_BUF_SIZE)
 
@@ -279,7 +309,7 @@ object BakArchivePatcher {
             val skipStaleWalPaths = HashSet<String>()
             if (dbPatcher != null) {
                 for ((normDbPath, stagedDb) in extractedDbEntries) {
-                    val res = runCatching { dbPatcher(stagedDb, stockBundle) }.getOrNull()
+                    val res = runCatching { dbPatcher(stagedDb, stagedBundle) }.getOrNull()
                     if (res != null && res.modified && stagedDb.isFile) {
                         modifiedDbMap[normDbPath] = stagedDb
                         dbTablesUpdated += res.tablesUpdated
@@ -291,11 +321,11 @@ object BakArchivePatcher {
 
             val resolvedPrefix = dataPrefix ?: DEFAULT_TAR_DATA_PREFIX
             val ownedIds = HashSet<String>().apply {
-                add(stockBundle.localId)
-                stockBundle.subModules.forEach { add(it.subLocalId) }
+                add(stagedBundle.localId)
+                stagedBundle.subModules.forEach { add(it.subLocalId) }
             }
 
-            // Pass 2: stream original entries (preserving Store themes & rights/) + replace patched DBs + append Stock Vietsub theme
+            // Pass 2: stream original entries + replace patched DBs + stream new translated theme from disk
             var preservedCount = 0
             val targetOutFile = tmpOutTar ?: destBak
             targetOutFile.parentFile?.mkdirs()
@@ -338,14 +368,18 @@ object BakArchivePatcher {
                     }
                 }
 
-                // Append standalone Global-safe Vietnamese theme (.mrm + 20 .mrc + 20 sub-.mrm)
-                writeNewTarEntry(out, "$resolvedPrefix/meta/theme/${stockBundle.localId}.mrm", stockBundle.mrmJsonBytes)
+                // Append standalone Global-safe translated theme (.mrm + all .mrc + all sub-.mrm)
+                writeNewTarEntryFromFile(out, "$resolvedPrefix/meta/theme/${stagedBundle.localId}.mrm", stagedBundle.mrmFile, ioBuf)
                 preservedCount++
-                for (sub in stockBundle.subModules) {
-                    writeNewTarEntry(out, "$resolvedPrefix/content/${sub.resourceCode}/${sub.subLocalId}.mrc", sub.mrcBytes)
-                    preservedCount++
-                    writeNewTarEntry(out, "$resolvedPrefix/meta/${sub.resourceCode}/${sub.subLocalId}.mrm", sub.mrmJsonBytes)
-                    preservedCount++
+                for (sub in stagedBundle.subModules) {
+                    if (sub.mrcFile.isFile) {
+                        writeNewTarEntryFromFile(out, "$resolvedPrefix/content/${sub.resourceCode}/${sub.subLocalId}.mrc", sub.mrcFile, ioBuf)
+                        preservedCount++
+                    }
+                    if (sub.mrmFile.isFile) {
+                        writeNewTarEntryFromFile(out, "$resolvedPrefix/meta/${sub.resourceCode}/${sub.subLocalId}.mrm", sub.mrmFile, ioBuf)
+                        preservedCount++
+                    }
                 }
 
                 out.write(ByteArray(TAR_BLOCK * 2))
@@ -357,8 +391,8 @@ object BakArchivePatcher {
             }
 
             return StandaloneBakBuildOutcome(
-                modulesAdded = stockBundle.subModules.size,
-                totalStrings = stockBundle.totalStrings,
+                modulesAdded = stagedBundle.subModules.size,
+                totalStrings = stagedBundle.totalStrings,
                 dbTablesUpdated = dbTablesUpdated,
                 dbRowsInserted = dbRowsInserted,
                 wasZlibCompressed = container.isZlibCompressed,
@@ -947,6 +981,32 @@ object BakArchivePatcher {
     }
 
     private fun writeNewTarEntry(out: OutputStream, path: String, payload: ByteArray) {
+        writeNewTarEntryHeader(out, path, payload.size.toLong())
+        if (payload.isNotEmpty()) {
+            out.write(payload)
+            writePadding(out, payload.size.toLong())
+        }
+    }
+
+    private fun writeNewTarEntryFromFile(out: OutputStream, path: String, file: File, ioBuf: ByteArray) {
+        val fileSize = file.length()
+        writeNewTarEntryHeader(out, path, fileSize)
+        if (fileSize > 0L) {
+            BufferedInputStream(file.inputStream(), IO_BUF_SIZE).use { input ->
+                var remaining = fileSize
+                while (remaining > 0L) {
+                    val toRead = remaining.coerceAtMost(ioBuf.size.toLong()).toInt()
+                    val r = input.read(ioBuf, 0, toRead)
+                    if (r <= 0) break
+                    out.write(ioBuf, 0, r)
+                    remaining -= r
+                }
+            }
+            writePadding(out, fileSize)
+        }
+    }
+
+    private fun writeNewTarEntryHeader(out: OutputStream, path: String, size: Long) {
         val norm = normalizeTarPath(path)
         val pathBytes = norm.toByteArray(StandardCharsets.UTF_8)
 
@@ -969,12 +1029,8 @@ object BakArchivePatcher {
             }
         }
 
-        val header = buildBaseTarHeader(nameField, prefixField, payload.size.toLong(), '0'.code.toByte())
+        val header = buildBaseTarHeader(nameField, prefixField, size, '0'.code.toByte())
         out.write(header)
-        if (payload.isNotEmpty()) {
-            out.write(payload)
-            writePadding(out, payload.size.toLong())
-        }
     }
 
     private fun splitUstarPath(norm: String): Pair<String, String>? {
